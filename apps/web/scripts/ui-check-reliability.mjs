@@ -215,6 +215,25 @@ try {
   checked('五千首曲库仅渲染视窗行，滚动后正确切换');
   await screenshot('maintenance-library.png');
 
+  await click('全选当前筛选（5020 首）');
+  await until(() => evaluate(`document.querySelector('[aria-label="已选曲目数量"]')?.textContent === '已选 5020 首'`), '全选包含未渲染曲目');
+  await click('取消选择');
+  assert.equal(await evaluate(`!!document.querySelector('[aria-label="已选曲目数量"]')`), false);
+  const search = `document.querySelector('input[aria-label="搜索歌名、歌手、专辑、曲风或个人标签"]')`;
+  await evaluate(`(() => { const el=${search}; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,'Virtual 0000'); el.dispatchEvent(new Event('input',{bubbles:true})); })()`);
+  await click('全选当前筛选（10 首）');
+  await until(() => evaluate(`document.querySelector('[aria-label="已选曲目数量"]')?.textContent === '已选 10 首'`), '全选仅包含当前筛选');
+  await click('取消选择');
+  await evaluate(`(() => { const el=${search}; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,'no-matching-fixture'); el.dispatchEvent(new Event('input',{bubbles:true})); })()`);
+  await until(() => evaluate(`[...document.querySelectorAll('button')].find((b)=>b.textContent.trim()==='全选当前筛选（0 首）')?.disabled === true`), '空结果禁止全选');
+  await evaluate(`(() => { const el=${search}; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,''); el.dispatchEvent(new Event('input',{bubbles:true})); })()`);
+  await click('主看板');
+  await click('全选当前筛选（5020 首）');
+  await until(() => evaluate(`document.querySelector('[aria-label="已选曲目数量"]')?.textContent === '已选 5020 首'`), '主看板全选');
+  await screenshot('select-all.png');
+  await click('取消选择');
+  checked('看板和曲库全选覆盖未渲染行、遵循筛选且可取消，空结果禁用');
+
   const snapshot = (await request('/maintenance/snapshot', 'POST')).name;
   await stop(server);
   await writeFile(join(dataDir, 'library.json'), '{broken', 'utf8');

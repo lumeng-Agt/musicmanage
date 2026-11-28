@@ -29,6 +29,7 @@ export function LibraryView({
   onFiltersChange,
   onSceneFilterChange,
   onSelect,
+  onSelectAll,
   onOpen,
   onAssign,
   onDragStartTracks,
@@ -45,6 +46,7 @@ export function LibraryView({
   onFiltersChange: (patch: Partial<LibraryFilters>) => void;
   onSceneFilterChange: (scene: TargetPlaylist | null) => void;
   onSelect: (id: string, event: React.MouseEvent) => void;
+  onSelectAll: () => void;
   onOpen: (song: SongItem) => void;
   onAssign: (ids: string[], target: TargetPlaylist | null) => void;
   onDragStartTracks: (ids: string[]) => string[];
@@ -90,6 +92,9 @@ export function LibraryView({
         resultCount={filtered.length}
         totalCount={songs.length}
         onClear={onResetFilters}
+        selectedCount={selectedIds.size}
+        onSelectAll={onSelectAll}
+        onClearSelection={onClearSelection}
       />
 
       {/* 批量操作条：只有选中时才出现，避免常驻占位 */}
@@ -114,9 +119,6 @@ export function LibraryView({
           <div className="ml-auto flex items-center gap-1.5">
             <Button size="sm" variant="danger" onClick={onBulkDelete}>
               从曲库移除
-            </Button>
-            <Button size="sm" variant="ghost" onClick={onClearSelection}>
-              取消选择
             </Button>
           </div>
         </div>

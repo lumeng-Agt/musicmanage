@@ -291,6 +291,8 @@ export function App() {
                 onFiltersChange={handleFiltersChange}
                 onSceneFilterChange={setSceneFilter}
                 onSelect={handleSelect}
+                onSelectAll={() => setSelectedIds(new Set(filtered.map((song) => song.id)))}
+                onClearSelection={() => setSelectedIds(new Set())}
                 onOpen={openSong}
                 onAssign={assign}
                 onDragStartTracks={(ids) => (selectedIds.has(ids[0]) ? [...selectedIds] : ids)}
@@ -315,6 +317,7 @@ export function App() {
                 onFiltersChange={handleFiltersChange}
                 onSceneFilterChange={setSceneFilter}
                 onSelect={handleSelect}
+                onSelectAll={() => setSelectedIds(new Set(filtered.map((song) => song.id)))}
                 onOpen={openSong}
                 onAssign={assign}
                 onDragStartTracks={(ids) => (selectedIds.has(ids[0]) ? [...selectedIds] : ids)}

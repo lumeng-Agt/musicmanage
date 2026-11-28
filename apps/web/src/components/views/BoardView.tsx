@@ -30,6 +30,8 @@ export function BoardView({
   onFiltersChange,
   onSceneFilterChange,
   onSelect,
+  onSelectAll,
+  onClearSelection,
   onOpen,
   onAssign,
   onDragStartTracks,
@@ -51,6 +53,8 @@ export function BoardView({
   onFiltersChange: (patch: Partial<LibraryFilters>) => void;
   onSceneFilterChange: (scene: TargetPlaylist | null) => void;
   onSelect: (id: string, event: React.MouseEvent) => void;
+  onSelectAll: () => void;
+  onClearSelection: () => void;
   onOpen: (song: SongItem) => void;
   onAssign: (ids: string[], target: TargetPlaylist | null) => void;
   onDragStartTracks: (ids: string[]) => string[];
@@ -166,6 +170,9 @@ export function BoardView({
           resultCount={filtered.length}
           totalCount={songs.length}
           onClear={onResetFilters}
+          selectedCount={selectedIds.size}
+          onSelectAll={onSelectAll}
+          onClearSelection={onClearSelection}
         />
 
         <div data-track-scroll className="mx-6 mb-4 min-h-0 flex-1 overflow-y-auto rounded-[10px] border border-line bg-surface/40">

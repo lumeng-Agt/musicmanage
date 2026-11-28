@@ -34,12 +34,18 @@ export function FilterBar({
   resultCount,
   totalCount,
   onClear,
+  selectedCount,
+  onSelectAll,
+  onClearSelection,
 }: {
   filters: LibraryFilters;
   onChange: (patch: Partial<LibraryFilters>) => void;
   resultCount: number;
   totalCount: number;
   onClear: () => void;
+  selectedCount: number;
+  onSelectAll: () => void;
+  onClearSelection: () => void;
 }) {
   const activeCount = useMemo(() => {
     let n = filters.scenes.length + filters.languages.length + filters.energies.length + filters.platforms.length;
@@ -54,6 +60,13 @@ export function FilterBar({
 
   return (
     <div className="flex flex-wrap items-center gap-2 px-6 py-3">
+      <Button size="sm" variant="surface" disabled={resultCount === 0} onClick={onSelectAll}>
+        全选当前筛选（{resultCount} 首）
+      </Button>
+      {selectedCount > 0 && <>
+        <span role="status" aria-label="已选曲目数量" className="text-xs text-ink-3">已选 {selectedCount} 首</span>
+        <Button size="sm" variant="ghost" onClick={onClearSelection}>取消选择</Button>
+      </>}
       {/* 搜索 */}
       <div className="relative min-w-[220px] flex-1 sm:max-w-[340px]">
         <Search
