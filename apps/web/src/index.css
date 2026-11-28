@@ -1,0 +1,195 @@
+@import 'tailwindcss';
+
+@import '@fontsource-variable/inter';
+@import '@fontsource-variable/jetbrains-mono';
+
+/**
+ * Songline 设计令牌
+ *
+ * 方向：深色「录音棚调音台」—— 不是纯黑，而是带一点冷蓝的墨色台面；
+ * 结构靠表面明度阶梯 + 极低透明度的描边，而不是阴影（深色下阴影读不出来）。
+ * 颜色是稀缺资源：中性灰承担结构，五个场景色只用于表达状态与归属。
+ */
+@theme {
+  --font-sans: 'Inter Variable', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, 'Cascadia Code', monospace;
+
+  /* 表面阶梯：每级只抬几个百分点亮度，叠起来才形成层次 */
+  --color-void: #08090b;
+  --color-base: #0b0d10;
+  --color-surface: #101318;
+  --color-raised: #151920;
+  --color-overlay: #1b2028;
+  --color-inset: #0a0c0f;
+
+  /* 描边：低不透明度，平时看不见，需要时找得到 */
+  --color-line: rgba(255, 255, 255, 0.07);
+  --color-line-strong: rgba(255, 255, 255, 0.12);
+  --color-line-focus: rgba(255, 255, 255, 0.22);
+
+  /* 文字四级：primary / secondary / tertiary / muted */
+  --color-ink: #e9ecf1;
+  --color-ink-2: #a8b0bd;
+  --color-ink-3: #78818f;
+  --color-ink-4: #545c69;
+
+  /* 场景色（与 shared/scenes.ts 中的 accent 保持一致） */
+  --color-focus: #5eead4;
+  --color-midnight: #818cf8;
+  --color-daily: #fbbf24;
+  --color-hype: #fb7185;
+  --color-quirky: #c084fc;
+
+  --color-positive: #4ade80;
+  --color-caution: #fbbf24;
+  --color-danger: #f87171;
+
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 20px;
+
+  --ease-out-quint: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out-quint: cubic-bezier(0.77, 0, 0.175, 1);
+}
+
+@layer base {
+  * {
+    border-color: var(--color-line);
+  }
+
+  html {
+    color-scheme: dark;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    margin: 0;
+    background: var(--color-base);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'ss01';
+    overflow: hidden;
+  }
+
+  #root {
+    height: 100vh;
+  }
+
+  ::selection {
+    background: rgba(129, 140, 248, 0.28);
+    color: #fff;
+  }
+
+  /* 滚动条：深色下几乎不可见，但需要时能定位 */
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.09);
+    border: 3px solid transparent;
+    background-clip: content-box;
+    border-radius: 999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 255, 255, 0.16);
+    background-clip: content-box;
+  }
+
+  :focus-visible {
+    outline: 2px solid rgba(129, 140, 248, 0.7);
+    outline-offset: 2px;
+  }
+
+  /* 数字对齐：统计与表格里的数值不跳动 */
+  .tnum {
+    font-variant-numeric: tabular-nums;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+@layer components {
+  /* 背景层：极淡的网格 + 顶部信号光，给「控制台」一点空间感 */
+  .app-canvas {
+    background:
+      radial-gradient(900px 420px at 18% -8%, rgba(129, 140, 248, 0.1), transparent 70%),
+      radial-gradient(720px 380px at 88% -12%, rgba(94, 234, 212, 0.07), transparent 72%),
+      linear-gradient(180deg, #0b0d10 0%, #090a0d 100%);
+  }
+
+  .panel {
+    background: var(--color-surface);
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-lg);
+  }
+
+  .hairline {
+    background: var(--color-line);
+    height: 1px;
+  }
+
+  /* 能量条：五格刻度，低于当前值的格子点亮 */
+  .energy-cell {
+    height: 12px;
+    flex: 1;
+    border-radius: 2px;
+    background: rgba(255, 255, 255, 0.06);
+    transition: background 180ms var(--ease-out-quint);
+  }
+
+  .row-hover {
+    transition:
+      background 140ms var(--ease-out-quint),
+      box-shadow 140ms var(--ease-out-quint);
+  }
+
+  .drag-over {
+    box-shadow:
+      inset 0 0 0 1px var(--scene-accent, rgba(255, 255, 255, 0.3)),
+      inset 0 0 24px -8px var(--scene-accent, rgba(255, 255, 255, 0.3));
+  }
+}
+
+/* 入场动画：一次性表面才动，高频交互不动 */
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-rise {
+  animation: rise 220ms var(--ease-out-quint) both;
+}
+
+.animate-fade {
+  animation: fade 160ms var(--ease-out-quint) both;
+}

@@ -1,0 +1,7 @@
+packages:
+  - 'apps/*'
+  - 'packages/*'
+
+# esbuild 需要执行安装脚本落位平台二进制（vite / tsx 依赖它）
+allowBuilds:
+  esbuild: true

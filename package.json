@@ -1,0 +1,24 @@
+{
+  "name": "musicmanage",
+  "version": "0.1.0",
+  "private": true,
+  "description": "本地优先的跨平台杂食歌单 AI 整理与自动同步工具",
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently --names server,web --prefix-colors cyan,magenta --kill-others-on-fail \"pnpm --filter @musicmanage/server dev\" \"pnpm --filter @musicmanage/web dev\"",
+    "dev:server": "pnpm --filter @musicmanage/server dev",
+    "dev:web": "pnpm --filter @musicmanage/web dev",
+    "build": "pnpm --filter @musicmanage/web build",
+    "start": "pnpm --filter @musicmanage/server start",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "verify": "pnpm typecheck && pnpm test && pnpm build && pnpm --filter @musicmanage/server smoke:isolated"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0",
+    "typescript": "^5.7.2"
+  },
+  "engines": {
+    "node": ">=20.11"
+  }
+}
