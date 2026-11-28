@@ -2,7 +2,7 @@
   "name": "musicmanage",
   "version": "0.1.0",
   "private": true,
-  "description": "本地优先的跨平台杂食歌单 AI 整理与自动同步工具",
+  "description": "Songline：本地优先的跨平台歌单 AI 整理与安全同步工具",
   "type": "module",
   "scripts": {
     "dev": "concurrently --names server,web --prefix-colors cyan,magenta --kill-others-on-fail \"pnpm --filter @musicmanage/server dev\" \"pnpm --filter @musicmanage/web dev\"",
@@ -19,6 +19,9 @@
     "typescript": "^5.7.2"
   },
   "engines": {
-    "node": ">=20.11"
-  }
+    "node": ">=24 <25",
+    "pnpm": ">=11 <12"
+  },
+  "license": "MIT",
+  "packageManager": "pnpm@11.19.0"
 }
