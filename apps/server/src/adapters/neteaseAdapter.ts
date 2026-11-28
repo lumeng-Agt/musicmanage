@@ -29,6 +29,7 @@ const COOKIE_FILE = join(DATA_DIR, 'netease-cookie.json');
  * 这个白名单本身即是「不可删除」约束的一层实现。
  */
 type NeteaseApi = {
+  song_url_v1(params: Record<string, unknown>): Promise<any>;
   login_qr_key(params: Record<string, unknown>): Promise<any>;
   login_qr_create(params: Record<string, unknown>): Promise<any>;
   login_qr_check(params: Record<string, unknown>): Promise<any>;
@@ -39,6 +40,7 @@ type NeteaseApi = {
   playlist_track_all(params: Record<string, unknown>): Promise<any>;
   playlist_create(params: Record<string, unknown>): Promise<any>;
   playlist_track_add(params: Record<string, unknown>): Promise<any>;
+  playlist_tracks(params: Record<string, unknown> & { op: 'add' }): Promise<any>;
   song_detail(params: Record<string, unknown>): Promise<any>;
   // Phase 2.5 只读情报接口：仅用于联网复核补充证据，不参与任何写操作
   cloudsearch(params: Record<string, unknown>): Promise<any>;
@@ -137,6 +139,10 @@ export function isSuccessCode(code: unknown): boolean {
 }
 
 export class NeteaseAdapter implements MusicPlatformAdapter {
+  async getPreview(trackId: string): Promise<string | null> {
+    const data = unwrap<{ data?: Array<{ url?: string | null }> }>(await this.call('song_url_v1', { id: trackId, level: 'standard' }));
+    return data.data?.[0]?.url ?? null;
+  }
   readonly platform = 'netease' as const;
   readonly displayName = '网易云音乐';
   readonly implemented = true;
@@ -396,7 +402,7 @@ export class NeteaseAdapter implements MusicPlatformAdapter {
   }
 
   /**
-   * 加歌。netease 的 playlist_track_add 一次能接受较多 id，
+   * 加歌。通过 SDK playlist_tracks 固定执行 add，
    * 但为了与其他平台行为一致、也为了节流，这里仍按 chunkSize 切批。
    */
   async addTracksToPlaylist(
@@ -412,12 +418,14 @@ export class NeteaseAdapter implements MusicPlatformAdapter {
     for (let i = 0; i < trackIds.length; i += chunkSize) {
       const batch = trackIds.slice(i, i + chunkSize);
       try {
-        const raw = await this.call('playlist_track_add', {
+        const raw = await this.call('playlist_tracks', {
+          op: 'add',
           pid: playlistId,
-          ids: batch.join(','),
+          tracks: batch.join(','),
         });
         // 业务码在 body.code 里；body.data 里没有 code 字段
-        const body = unwrap<{ code?: number; message?: string }>(raw);
+        const body = unwrap<{ code?: number; message?: string }>(unwrap(raw));
+        if ([429, 502, 503, 504].includes(body?.code ?? 0)) throw new Error(`HTTP ${body.code}：${body.message ?? '暂时不可用'}`);
         if (isSuccessCode(body?.code)) {
           accepted.push(...batch);
         } else {
@@ -426,6 +434,8 @@ export class NeteaseAdapter implements MusicPlatformAdapter {
         }
       } catch (error) {
         const reason = (error as Error).message;
+        // The request may have succeeded remotely. Let SafeSync reconcile before retrying.
+        if (/429|502|503|504|超时|timeout|ECONN|ETIMEDOUT/i.test(reason)) throw error;
         for (const id of batch) rejected.push({ trackId: id, reason });
       }
 

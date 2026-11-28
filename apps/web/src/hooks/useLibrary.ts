@@ -1,5 +1,6 @@
+import { recordingKey } from '@musicmanage/shared';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { LibraryStats, SongItem, TargetPlaylist } from '@musicmanage/shared';
+import type { LibraryState, LibraryStats, SongItem, TargetPlaylist } from '@musicmanage/shared';
 import {
   api,
   ApiError,
@@ -27,6 +28,7 @@ let toastSeq = 0;
  * Phase 1 数据量小，不做分页；Phase 2+ 若上万首再换增量方案。
  */
 export function useLibrary() {
+  const [lastPull, setLastPull] = useState<LibraryState['lastPull']>();
   const [songs, setSongs] = useState<SongItem[]>([]);
   const [stats, setStats] = useState<LibraryStats | null>(null);
   const [settings, setSettings] = useState<MaskedSettings | null>(null);
@@ -70,6 +72,7 @@ export function useLibrary() {
       ]);
       if (!mounted.current) return;
       setSongs(library.songs);
+      setLastPull(library.lastPull);
       setStats(library.stats);
       setSettings(settingsData);
       setPlatforms(platformData);
@@ -91,6 +94,7 @@ export function useLibrary() {
       const library = await api.songs();
       if (!mounted.current) return;
       setSongs(library.songs);
+      setLastPull(library.lastPull);
       setStats(library.stats);
     } catch (err) {
       pushToast({ tone: 'error', title: '刷新失败', detail: (err as Error).message });
@@ -101,6 +105,8 @@ export function useLibrary() {
   const assign = useCallback(
     async (ids: string[], target: TargetPlaylist | null) => {
       if (ids.length === 0) return;
+      const keys = new Set(songs.filter((s) => ids.includes(s.id)).map(recordingKey).filter(Boolean));
+      ids = songs.filter((s) => ids.includes(s.id) || (recordingKey(s) && keys.has(recordingKey(s)))).map((s) => s.id);
       const snapshot = songs;
       setSongs((prev) =>
         prev.map((song) =>
@@ -266,7 +272,7 @@ export function useLibrary() {
   }, [state, refresh, pushToast]);
 
   const runTagging = useCallback(
-    async (options: { onlyPending?: boolean; overwriteManual?: boolean } = {}) => {
+    async (options: { onlyPending?: boolean; overwriteManual?: boolean; songIds?: string[] } = {}) => {
       try {
         const result = await api.aiRun(options);
         if (!result.started) {
@@ -392,6 +398,7 @@ export function useLibrary() {
 
   return {
     songs,
+    lastPull,
     stats,
     settings,
     platforms,

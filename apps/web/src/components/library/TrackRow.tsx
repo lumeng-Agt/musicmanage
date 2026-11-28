@@ -189,7 +189,7 @@ export const TrackRow = memo(function TrackRow({
         }
       }}
       className={cn(
-        'group row-hover grid cursor-default items-center gap-3 border-b border-line/60 px-4 py-2',
+        'h-16 group row-hover grid cursor-default items-center gap-3 border-b border-line/60 px-4 py-2',
         'grid-cols-[16px_28px_minmax(0,2.2fr)_minmax(0,1.1fr)_88px_72px_60px_104px_96px]',
         'hover:bg-white/[0.028]',
         selected && 'bg-white/[0.045]',
@@ -277,7 +277,7 @@ export const TrackRow = memo(function TrackRow({
           style={{ borderColor: `${platform.color}44`, color: platform.color }}
           title={platform.label}
         >
-          {platform.short}
+          {song.sources && new Set(song.sources.map((s) => s.platform)).size > 1 ? 'NET+QQ' : platform.short}
         </span>
         <span className="font-mono text-[10.5px] text-ink-4 tnum">{formatDuration(song.durationMs)}</span>
       </div>

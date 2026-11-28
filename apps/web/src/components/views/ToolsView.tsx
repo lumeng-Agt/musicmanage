@@ -4,6 +4,7 @@ import { api, type PersistentJob, type EvaluationData } from '@/lib/api';
 import { Button } from '@/components/ui/Button';
 import { downloadFile, todayStamp } from '@/lib/utils';
 import { playbackUrl } from '@/components/library/ReviewControls';
+import { RecordingLinks } from './RecordingLinks';
 
 const input = 'rounded border border-line bg-inset px-2 py-1.5 text-xs text-ink';
 const names: Record<string, string> = { ai: 'AI 解析', review: '联网复核', sync: '平台同步', evaluation: '分类评测',
@@ -58,6 +59,7 @@ export function ToolsView({ onChanged, onResumeSync, recoveryOnly = false }: {
     </section>
     <p role="status" aria-live="polite" className="text-xs text-caution">{message}</p>
     {!recoveryOnly && <>
+      <RecordingLinks onChanged={onChanged} />
       <section className="space-y-3 rounded-xl border border-line bg-surface p-4">
         <h2 className="text-sm font-semibold">任务中心</h2>
         <p className="text-xs text-ink-3">重启后可继续未完成项；已成功和证据不足的曲目会跳过。同步需重新预览并确认。</p>

@@ -15,6 +15,7 @@ import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { LibraryState, Settings } from '@musicmanage/shared';
+import { DEFAULT_PREFERENCES } from '@musicmanage/shared';
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const DATA_DIR = process.env.MUSICMANAGE_DATA_DIR
@@ -25,6 +26,7 @@ const LIBRARY_FILE = join(DATA_DIR, 'library.json');
 const SETTINGS_FILE = join(DATA_DIR, 'settings.json');
 
 export const DEFAULT_SETTINGS: Settings = {
+  preferences: DEFAULT_PREFERENCES,
   ai: {
     baseUrl: 'https://api.openai.com/v1',
     apiKey: '',
@@ -95,6 +97,7 @@ export async function loadLibrary(): Promise<LibraryState> {
     throw new Error('曲库结构无效，已停止写入。请从快照恢复。');
   }
   return {
+    lastPull: state.lastPull,
     version: state.version ?? 1,
     songs: state.songs.map((s) => ({ ...s,
       humanReviewed: s.humanReviewed ?? s.analysisSource === 'manual',
@@ -121,6 +124,7 @@ export function saveLibrary(state: LibraryState): Promise<void> {
 export async function loadSettings(): Promise<Settings> {
   const stored = await readJson<Partial<Settings>>(SETTINGS_FILE);
   return {
+    preferences: { ...DEFAULT_PREFERENCES, ...stored?.preferences },
     ai: { ...DEFAULT_SETTINGS.ai, ...(stored?.ai ?? {}) },
     sync: { ...DEFAULT_SETTINGS.sync, ...(stored?.sync ?? {}) },
     review: { ...DEFAULT_SETTINGS.review, ...(stored?.review ?? {}) },

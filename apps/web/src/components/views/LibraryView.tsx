@@ -1,3 +1,4 @@
+import { VirtualTracks } from '@/components/library/VirtualTracks';
 import { useMemo } from 'react';
 import { Download, FileJson, FileSpreadsheet, FileText, ListMusic } from 'lucide-react';
 import {
@@ -82,7 +83,7 @@ export function LibraryView({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <SceneTabs value={sceneFilter} onChange={onSceneFilterChange} counts={counts} />
+      <SceneTabs value={sceneFilter} onChange={onSceneFilterChange} counts={counts} total={songs.length} />
       <FilterBar
         filters={filters}
         onChange={onFiltersChange}
@@ -121,7 +122,7 @@ export function LibraryView({
         </div>
       ) : null}
 
-      <div className="mx-6 mb-2 flex min-h-0 flex-1 overflow-y-auto rounded-[10px] border border-line bg-surface/40">
+      <div data-track-scroll className="mx-6 mb-2 flex min-h-0 flex-1 overflow-y-auto rounded-[10px] border border-line bg-surface/40">
         {filtered.length === 0 ? (
           <div className="flex flex-1 items-center justify-center">
             <EmptyState
@@ -138,7 +139,7 @@ export function LibraryView({
         ) : (
           <div role="table" aria-label="曲库列表" className="w-full">
             <TrackTableHeader />
-            {filtered.map((song) => (
+            <VirtualTracks songs={filtered}>{(song) => (
               <TrackRow
                 key={song.id}
                 song={song}
@@ -148,7 +149,7 @@ export function LibraryView({
                 onAssign={onAssign}
                 onDragStartTracks={onDragStartTracks}
               />
-            ))}
+            )}</VirtualTracks>
           </div>
         )}
       </div>

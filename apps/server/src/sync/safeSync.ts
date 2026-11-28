@@ -1,3 +1,4 @@
+import { sortPlaylist } from '@musicmanage/shared';
 import { createHash, randomUUID } from 'node:crypto';
 import type { LibraryState, Settings, SyncPlan, TargetPlaylist } from '@musicmanage/shared';
 import type { MusicPlatformAdapter } from '../adapters/types.js';
@@ -38,7 +39,7 @@ export class SafeSync {
       message: last.progress.state === 'running' ? '服务重启，同步已暂停；从任务中心预览后继续' : last.progress.message };
   }
   async prepare(adapter: MusicPlatformAdapter, settings: Settings, options: {
-    scenes?: TargetPlaylist[]; choices?: Record<string, string>; resumeJobId?: string;
+    scenes?: TargetPlaylist[]; choices?: Record<string, string>; resumeJobId?: string; songIds?: string[]; sortPreset?: 'original' | 'energy' | 'language' | 'arc';
   } = {}): Promise<SyncPlan> {
     if (this.running) throw new Error('同步运行中，请先停止');
     const login = await adapter.checkLoginStatus();
@@ -46,6 +47,15 @@ export class SafeSync {
     const remote = await adapter.getUserPlaylists(); // 读不到就停止，不能默认全部新建
     const bindings = await readData<Bindings>('sync-bindings.json', {});
     const plan = await library.buildPlan(options.scenes, adapter.platform);
+    if (options.sortPreset && !['original', 'energy', 'language', 'arc'].includes(options.sortPreset)) throw new Error('未知排序预设');
+    plan.sortPreset = options.sortPreset ?? 'original';
+    const metadata = new Map((await library.songs()).map((s) => [s.id, s]));
+    for (const entry of plan.willCreate) {
+      if (options.songIds) entry.tracks = entry.tracks.filter((t) => options.songIds!.includes(t.id));
+      const order = sortPlaylist(entry.tracks.map((t) => metadata.get(t.id)!), plan.sortPreset);
+      const rank = new Map(order.map((s, index) => [s.id, index]));
+      entry.tracks.sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
+    }
     Object.assign(plan, { platform: adapter.platform, accountId: login.userId,
       planId: randomUUID(), libraryRevision: fingerprint(await library.get()), expiresAt: new Date(Date.now() + 15 * 60_000).toISOString() });
     const runs = await readData<SyncRun[]>('sync-runs.json', []);

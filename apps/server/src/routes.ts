@@ -14,6 +14,7 @@ import {
   filterSongs,
   isTargetPlaylist,
   SCENES,
+  DEFAULT_PREFERENCES,
   type Settings,
   type SongItem,
   type TargetPlaylist,
@@ -28,6 +29,7 @@ import { webReviewJob } from './ai/webReview.js';
 import { safeSync as syncRunner } from './sync/safeSync.js';
 import { journal } from './jobs/journal.js';
 import { evaluation } from './lib/evaluation.js';
+import { registerMaintenanceRoutes } from './maintenanceRoutes.js';
 
 async function launchAnalysis(kind: 'ai' | 'review', songs: SongItem[], settings: Settings, resumeId?: string, overwriteManual = false) {
   if (taggingJob.isRunning || webReviewJob.isRunning || syncRunner.isRunning) throw new Error('已有任务运行中');
@@ -58,6 +60,7 @@ async function launchAnalysis(kind: 'ai' | 'review', songs: SongItem[], settings
 const ok = <T>(data: T) => ({ ok: true as const, data });
 
 export async function registerRoutes(app: FastifyInstance) {
+  await registerMaintenanceRoutes(app);
   app.addHook('preHandler', async (request, reply) => {
     const path = request.url.split('?')[0];
     if (request.method === 'POST' && ['/api/maintenance/reset-mock', '/api/maintenance/clear', '/api/maintenance/restore'].includes(path)
@@ -83,7 +86,7 @@ export async function registerRoutes(app: FastifyInstance) {
           direction: 'asc',
         })
       : songs;
-    return ok({ songs: filtered, total: songs.length, stats: computeStats(songs) });
+    return ok({ songs: filtered, total: songs.length, stats: computeStats(songs), lastPull: (await library.get()).lastPull });
   });
 
   app.post<{ Body: { title: string; artist: string; album?: string; energy?: SongItem['energy'] } }>(
@@ -224,7 +227,7 @@ export async function registerRoutes(app: FastifyInstance) {
   );
 
   // ---------------- 同步计划（Dry Run） ----------------
-  app.post<{ Body: { platform?: 'netease' | 'qq'; scenes?: TargetPlaylist[]; choices?: Record<string, string>; resumeJobId?: string } }>('/api/sync/plan', async (request) => {
+  app.post<{ Body: { platform?: 'netease' | 'qq'; scenes?: TargetPlaylist[]; choices?: Record<string, string>; resumeJobId?: string; songIds?: string[]; sortPreset?: 'original' | 'energy' | 'language' | 'arc' } }>('/api/sync/plan', async (request) => {
     const body = request.body ?? {};
     const scenes = (body.scenes ?? []).filter(isTargetPlaylist);
     return ok(await syncRunner.prepare(getAdapter(body.platform ?? 'netease'), await loadSettings(), { ...body, scenes }));
@@ -558,7 +561,18 @@ export async function registerRoutes(app: FastifyInstance) {
       return Math.min(max, Math.max(min, Math.round(num)));
     };
 
+    const p = (body.preferences ?? {}) as Record<string, unknown>;
+    const oldPrefs = { ...DEFAULT_PREFERENCES, ...current.preferences };
     const next: Settings = {
+      preferences: {
+        allowLowVocals: typeof p.allowLowVocals === 'boolean' ? p.allowLowVocals : oldPrefs.allowLowVocals,
+        focusMaxEnergy: clamp(p.focusMaxEnergy, 1, 3, oldPrefs.focusMaxEnergy),
+        hypeMinEnergy: clamp(p.hypeMinEnergy, 4, 5, oldPrefs.hypeMinEnergy),
+        reviewConcurrency: clamp(p.reviewConcurrency, 1, 4, oldPrefs.reviewConcurrency),
+        inputPrice: typeof p.inputPrice === 'number' && Number.isFinite(p.inputPrice) ? Math.max(0, p.inputPrice) : oldPrefs.inputPrice,
+        outputPrice: typeof p.outputPrice === 'number' && Number.isFinite(p.outputPrice) ? Math.max(0, p.outputPrice) : oldPrefs.outputPrice,
+        secondsPerSong: clamp(p.secondsPerSong, 1, 120, oldPrefs.secondsPerSong),
+      },
       ai: {
         baseUrl:
           typeof aiInput.baseUrl === 'string' && aiInput.baseUrl.trim()

@@ -22,7 +22,9 @@ after(async () => { await rm(dir, { recursive: true, force: true }); });
 beforeEach(async () => {
   await store.saveLibrary(store.emptyLibrary());
   await library.clear();
-  for (const name of ['jobs.json', 'sync-plans.json', 'sync-runs.json', 'evaluation-set.json', 'evaluation-runs.json']) await store.writeData(name, []);
+  for (const name of ['jobs.json', 'sync-plans.json', 'sync-runs.json', 'evaluation-set.json', 'evaluation-runs.json', 'calibration.json']) await store.writeData(name, []);
+  await store.writeData('analysis-cache.json', {});
+  await store.saveSettings(store.DEFAULT_SETTINGS);
   await store.writeData('sync-bindings.json', {});
 });
 
@@ -56,6 +58,132 @@ class FakeAdapter implements MusicPlatformAdapter {
   }
 }
 const settings = { ...store.DEFAULT_SETTINGS, sync: { chunkSize: 2, throttleMs: 0, maxRetries: 1 } };
+
+describe('长期维护与个性化', () => {
+  it('增量批次跨重启保留，重复拉取只标记真正新增', async () => {
+    await library.replaceFromPlatform([song('a')], []);
+    await library.replaceFromPlatform([song('a'), song('b')], []);
+    const state = await new LibraryService().get();
+    assert.deepEqual(state.lastPull?.addedIds, ['b']);
+    assert.equal(filterSongs(state.songs, { filters: { pullBatchId: state.lastPull!.id } }).length, 1);
+    await library.replaceFromPlatform([song('a'), song('b')], []);
+    assert.deepEqual((await library.get()).lastPull?.addedIds, []);
+  });
+  it('跨平台仅强匹配折叠，人工关联的一次改判和撤销同时覆盖两个来源', async () => {
+    const { groupRecordings, recordingKey } = await import('@musicmanage/shared');
+    const a = song('a', { title: 'Same', album: 'Album', durationMs: 120000 });
+    const b = song('b', { ...a, id: 'b', platform: 'qq', platformTrackId: 'b' });
+    assert.equal(groupRecordings([a, b]).length, 1);
+    assert.equal(groupRecordings([a, { ...b, album: 'Live' }]).length, 2);
+    assert.equal(recordingKey({ ...a, album: undefined }), null);
+    await library.replaceFromPlatform([a, b], []);
+    await library.updateSong('a', { target_playlist: 'hype' });
+    assert.ok((await library.songs()).every((s) => s.target_playlist === 'hype'));
+    await library.undo(); assert.ok((await library.songs()).every((s) => s.target_playlist === 'focus'));
+    await library.updateSong('a', { humanReviewed: true });
+    assert.ok((await library.songs()).every((s) => s.humanReviewed));
+    await library.undo(); assert.ok((await library.songs()).every((s) => !s.humanReviewed));
+    await library.linkRecordings(['a', 'b'], true);
+    assert.equal(groupRecordings(await library.songs()).length, 2);
+  });
+  it('排序确定且不丢曲目，规则开关实际改变专注边界', async () => {
+    const { sortPlaylist, mapScene, DEFAULT_PREFERENCES } = await import('@musicmanage/shared');
+    const rows = [5, 1, 4, 2, 3].map((energy) => song(String(energy), { energy: energy as SongItem['energy'] }));
+    assert.deepEqual(sortPlaylist(rows, 'energy').map((s) => s.energy), [1, 2, 3, 4, 5]);
+    assert.deepEqual(sortPlaylist(rows, 'arc').map((s) => s.energy), [1, 3, 5, 4, 2]);
+    assert.deepEqual(rows.map((s) => s.energy), [5, 1, 4, 2, 3]);
+    const quiet = song('q', { vocal_density: 'low' });
+    assert.notEqual(mapScene(quiet), 'focus');
+    assert.equal(mapScene(quiet, { ...DEFAULT_PREFERENCES, allowLowVocals: true }), 'focus');
+  });
+  it('增量同步只包含选择的曲目，按能量生成写入顺序', async () => {
+    await library.replaceFromPlatform([song('a', { energy: 2 }), song('b'), song('excluded')], []);
+    const adapter = new FakeAdapter(); const sync = new SafeSync();
+    const plan = await sync.prepare(adapter, settings, { songIds: ['a', 'b'], sortPreset: 'energy' });
+    assert.deepEqual(plan.willCreate[0].tracks.map((s) => s.id), ['b', 'a']);
+    await sync.run(adapter, plan.planId!);
+    assert.deepEqual([...adapter.remote.values()][0] && [...[...adapter.remote.values()][0]], ['b', 'a']);
+  });
+  it('跨平台同录音只调用一次模型，缓存复用且提示变化后失效', async (t) => {
+    const { TaggingJob } = await import('../ai/tagging.js');
+    const { analysisKey } = await import('../ai/personalization.js');
+    let calls = 0;
+    t.mock.method(globalThis, 'fetch', async (_url: unknown, init: RequestInit) => {
+      calls++; const body = JSON.parse(String(init.body));
+      const ids = [...body.messages.at(-1).content.matchAll(/^\d+\.\s+id=([^ |]+)/gm)].map((m: RegExpMatchArray) => m[1]);
+      return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ results: ids.map((id) => ({ id, language: 'zh', vocal_density: 'none', energy: 1, bpm_feel: 'slow', mood: ['温和', '平静'], sub_genre: '器乐', is_experimental: false, confidence: 'medium', reason: '测试' })) }) } }] }));
+    });
+    const a = song('a', { title: 'Same', album: 'Album', durationMs: 120000 });
+    const b = { ...a, id: 'b', platform: 'qq' as const, platformTrackId: 'b' };
+    const applied: string[] = [];
+    const config = { ...settings, ai: { ...settings.ai, baseUrl: 'http://fake/v1', apiKey: 'test' } };
+    const job = new TaggingJob();
+    await job.run([a, b], config, async (id) => { applied.push(id); });
+    assert.equal(calls, 1); assert.deepEqual(applied, ['a', 'b']);
+    await job.run([b], config, async () => {}); assert.equal(calls, 1);
+    assert.notEqual(analysisKey(a, config, 'before'), analysisKey(a, config, 'after'));
+  });
+  it('校准示例排除评测曲目及跨平台别名，防止答案泄漏', async () => {
+    const { personalizedPrompt } = await import('../ai/personalization.js');
+    const { normalizeIdentity } = await import('@musicmanage/shared');
+    const sample = song('sample', { title: 'Held out', humanReviewed: true });
+    await store.writeData('calibration.json', [{ id: sample.id, song: sample, selectedAt: new Date().toISOString() }]);
+    assert.ok((await personalizedPrompt('base')).includes('Held out'));
+    assert.equal(await personalizedPrompt('base', ['sample']), 'base');
+    assert.equal(await personalizedPrompt('base', [], [normalizeIdentity(`${sample.title}|${sample.artist}`)]), 'base');
+  });
+  it('联网采集有并发且不超过配置上限，全部曲目均被处理', async () => {
+    let running = 0, peak = 0; const marked: string[] = [];
+    const job = new WebReviewJob(async () => {
+      running++; peak = Math.max(peak, running);
+      await new Promise((r) => setTimeout(r, 15)); running--;
+      return { hasSignal: false, evidence: { fetchedAt: new Date().toISOString(), hotComments: [], commentsScanned: 0, lyric: { available: false, lineCount: 0 }, lastfmTags: [], searchSnippets: [], sourcesUsed: [], warnings: [] } };
+    });
+    await job.run(['a','b','c','d','e'].map((id) => song(id)), { ...settings, preferences: { ...store.DEFAULT_SETTINGS.preferences!, reviewConcurrency: 2 } }, async () => {}, async (id) => { marked.push(id); });
+    assert.equal(peak, 2); assert.equal(marked.length, 5); assert.equal(job.getProgress().processed, 5);
+  });
+  it('声学字段校验版本和范围，MusicBrainz 只补年份', async (t) => {
+    const { acousticMetadata, sameRecording, safePreviewUrl } = await import('../ai/musicMetadata.js');
+    const target = song('a', { acousticId: '12345678-1234-1234-1234-123456789abc' });
+    assert.equal(safePreviewUrl('https://music.126.net.evil.example/a.mp3'), null);
+    assert.equal(safePreviewUrl('http://m7.music.126.net/a.mp3'), 'https://m7.music.126.net/a.mp3');
+    assert.equal(sameRecording(target, { title: `${target.title} Live`, artists: [target.artist] }), false);
+    let wrong = false;
+    t.mock.method(globalThis, 'fetch', async (url: string) => new Response(JSON.stringify(url.includes('musicbrainz') ? { recordings: [{ title: target.title, 'artist-credit': [{ name: target.artist }], 'first-release-date': '2001-06-01' }] } : url.endsWith('audio-features') ? { tempo: 174, energy: 0.9, valence: 3 } : { trackTitle: wrong ? 'wrong version' : target.title, artists: [{ name: target.artist }] })));
+    const result = await acousticMetadata(target);
+    assert.equal(result!.bpm, 174); assert.equal(result!.energy, 0.9); assert.equal(result!.valence, undefined); assert.equal(result!.firstReleaseYear, 2001);
+    wrong = true; await assert.rejects(() => acousticMetadata(target), /不符/);
+  });
+  it('网易云 SDK 永远只传 add，并把不确定的超时交回远端核对', async () => {
+    const { NeteaseAdapter } = await import('../adapters/neteaseAdapter.js');
+    const adapter = new NeteaseAdapter(); const requests: any[] = [];
+    Object.assign(adapter, { api: { playlist_tracks: async (params: any) => { requests.push(params); return { body: { body: { code: 200 } } }; } } });
+    assert.deepEqual((await adapter.addTracksToPlaylist('owned', ['a', 'b'])).added, ['a', 'b']);
+    assert.equal(requests[0].op, 'add'); assert.equal(requests[0].pid, 'owned'); assert.equal(requests[0].tracks, 'a,b');
+    Object.assign(adapter, { api: { playlist_tracks: async () => { throw new Error('ECONNRESET'); } } });
+    await assert.rejects(() => adapter.addTracksToPlaylist('owned', ['a']), /ECONNRESET/);
+    Object.assign(adapter, { api: { playlist_tracks: async () => ({ body: { code: 429 } }) } });
+    await assert.rejects(() => adapter.addTracksToPlaylist('owned', ['a']), /429/);
+  });
+  it('校准入口要求人工确认且字段与场景一致；预算入口不调用外部服务', async (t) => {
+    const full = song('a', { language: 'instrumental', bpm_feel: 'slow', mood: ['温和', '平静'], sub_genre: '器乐', is_experimental: false, reason: '人工试听', status: 'pending' });
+    await library.replaceFromPlatform([full], []);
+    let calls = 0; t.mock.method(globalThis, 'fetch', async () => { calls++; throw new Error('不允许外部请求'); });
+    const app = Fastify(); await registerRoutes(app);
+    try {
+      assert.equal((await app.inject({ method: 'POST', url: '/api/calibration', payload: { id: 'a' } })).statusCode, 400);
+      const estimate = (await app.inject('/api/jobs/estimate?kind=ai')).json().data;
+      assert.equal(estimate.songs, 1); assert.equal(estimate.costUsd, null); assert.equal(calls, 0);
+      await library.updateSong('a', { target_playlist: 'hype' });
+      assert.equal((await app.inject({ method: 'POST', url: '/api/calibration', payload: { id: 'a' } })).statusCode, 400);
+      await library.updateSong('a', { target_playlist: 'focus' });
+      assert.equal((await app.inject({ method: 'POST', url: '/api/calibration', payload: { id: 'a' } })).statusCode, 200);
+      assert.equal((await store.readData<any[]>('calibration.json', [])).length, 1);
+      assert.equal((await app.inject({ method: 'POST', url: '/api/calibration', payload: { id: 'a', remove: true } })).statusCode, 200);
+      assert.equal((await store.readData<any[]>('calibration.json', [])).length, 0);
+    } finally { await app.close(); }
+  });
+});
 
 describe('曲库保护与人工复核', () => {
   it('重复拉取合并元信息，保留标签、ID、人工锁定和其它平台', async () => {

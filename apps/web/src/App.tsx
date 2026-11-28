@@ -1,8 +1,11 @@
+import { MaintenanceBar } from '@/components/views/MaintenanceBar';
+import { PreferencesPanel } from '@/components/views/PreferencesPanel';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { RefreshCw, ServerOff } from 'lucide-react';
 import {
   EMPTY_FILTERS,
   filterSongs,
+  groupRecordings,
   type LibraryFilters,
   type SongItem,
   type TargetPlaylist,
@@ -66,6 +69,7 @@ export function App() {
   const [sceneFilter, setSceneFilter] = useState<TargetPlaylist | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [syncSongIds, setSyncSongIds] = useState<string[]>();
   const [syncOpen, setSyncOpen] = useState(false);
   const [syncRetry, setSyncRetry] = useState<PersistentJob | null>(null);
   const [reviewQueue, setReviewQueue] = useState<string[]>([]);
@@ -73,7 +77,7 @@ export function App() {
 
   const filtered = useMemo(
     () =>
-      filterSongs(songs, {
+      filterSongs(groupRecordings(filters.pullBatchId ? songs.filter((s) => s.pullBatchId === filters.pullBatchId) : songs), {
         filters: { ...filters, scenes: sceneFilter ? [sceneFilter] : filters.scenes },
       }),
     [songs, filters, sceneFilter],
@@ -243,7 +247,7 @@ export function App() {
         <Topbar
           title={VIEW_META[view].title}
           subtitle={VIEW_META[view].subtitle}
-          onSync={() => { setSyncRetry(null); setSyncOpen(true); }}
+          onSync={() => { setSyncSongIds(undefined); setSyncRetry(null); setSyncOpen(true); }}
           onRefresh={() => void handleRefresh()}
           onAnalyze={() => void runTagging()}
           tagging={tagging}
@@ -265,6 +269,7 @@ export function App() {
           }
         />
 
+        {(view === 'board' || view === 'library') && <MaintenanceBar songs={songs} lastPull={library.lastPull} filters={{ ...filters, scenes: sceneFilter ? [sceneFilter] : filters.scenes }} onFilters={(next) => { setSceneFilter(null); setFilters(next); }} onAnalyze={(ids) => void runTagging({ songIds: ids })} onReview={(ids) => void runReview(ids)} onSync={(ids) => { setSyncRetry(null); setSyncSongIds(ids); setSyncOpen(true); }} />}
         {/* 数据加载中的轻提示，不遮挡内容 */}
         {state === 'loading' ? (
           <div className="flex items-center gap-2 border-b border-line bg-midnight/[0.05] px-6 py-1.5">
@@ -326,20 +331,21 @@ export function App() {
               <PlatformsView onLibraryChanged={() => void refresh()} />
             ) : null}
             {view === 'settings' ? (
-              <SettingsView
+              <div className="flex-1 overflow-y-auto"><PreferencesPanel settings={settings} onSave={saveSettings} onChanged={() => void refresh()} /><SettingsView
                 settings={settings}
                 onSave={saveSettings}
                 onResetMock={resetMock}
                 onClearLibrary={clearLibrary}
                 busy={busy}
                 pushToast={pushToast}
-              />
+              /></div>
             ) : null}
           </div>
 
           {showInspector && activeSong ? (
             <Inspector
               song={activeSong}
+              preferences={settings?.preferences}
               onClose={() => setActiveId(null)}
               onPatch={patchSong}
               onAssign={assign}
@@ -366,6 +372,8 @@ export function App() {
         onFinished={() => void refresh()}
         resumeJobId={syncRetry?.id}
         initialPlatform={syncRetry?.platform}
+        songs={songs}
+        songIds={syncSongIds}
       />
       <Toaster toasts={toasts} onDismiss={dismissToast} />
     </div>

@@ -95,6 +95,7 @@ export interface LibraryFilters {
   statuses: ParseStatus[];
   onlyLowConfidence: boolean;
   onlyNeedsReview?: boolean;
+  pullBatchId?: string;
   personalTag?: string;
 }
 
@@ -142,6 +143,7 @@ export function filterSongs(songs: SongItem[], options: FilterOptions = {}): Son
 
   const filtered = songs.filter((song) => {
     if (!matchesSearch(song, needle)) return false;
+    if (f.pullBatchId && song.pullBatchId !== f.pullBatchId) return false;
     const scene = resolveScene(song);
     if (f.scenes.length > 0 && (!scene || !f.scenes.includes(scene))) return false;
     if (f.onlyLowConfidence && song.confidence !== 'low') return false;
@@ -152,7 +154,7 @@ export function filterSongs(songs: SongItem[], options: FilterOptions = {}): Son
     if (f.languages.length > 0 && (!song.language || !f.languages.includes(song.language)))
       return false;
     if (f.energies.length > 0 && (!song.energy || !f.energies.includes(song.energy))) return false;
-    if (f.platforms.length > 0 && !f.platforms.includes(song.platform)) return false;
+    if (f.platforms.length > 0 && !f.platforms.includes(song.platform) && !song.sources?.some((s) => f.platforms.includes(s.platform))) return false;
     if (f.statuses.length > 0 && !f.statuses.includes(song.status)) return false;
     return true;
   });

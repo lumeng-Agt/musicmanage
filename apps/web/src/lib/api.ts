@@ -6,6 +6,7 @@ import type {
   SongItem,
   SyncPlan,
   TargetPlaylist,
+  LibraryState,
 } from '@musicmanage/shared';
 
 const BASE = '/api';
@@ -174,6 +175,12 @@ export interface EvaluationData {
 }
 
 export const api = {
+  preview: (id: string) => request<{ url: string | null; source?: string; seconds: number; message?: string }>(`/songs/${id}/preview`),
+  fetchAcoustics: (id: string) => request<SongItem['acoustics']>(`/songs/${id}/acoustics`, { method: 'POST' }),
+  calibration: (id: string, remove = false) => request('/calibration', { method: 'POST', body: JSON.stringify({ id, remove }) }),
+  linkRecordings: (ids: string[], unlink = false) => request('/recordings/link', { method: 'POST', body: JSON.stringify({ ids, unlink, confirmed: true }) }),
+  maintenanceContext: () => request<{ lastPull?: LibraryState['lastPull']; calibration: Array<{ id: string; song: SongItem }>; candidates: Array<Array<Pick<SongItem, 'id' | 'title' | 'artist' | 'album' | 'durationMs' | 'platform' | 'recordingGroup'>>> }>('/maintenance/context'),
+  estimate: (kind: 'ai' | 'review', batchId?: string) => request<{ songs: number; calls: number; concurrency: number; seconds: number; costUsd: number | null; note: string }>(`/jobs/estimate?kind=${kind}${batchId ? `&batchId=${encodeURIComponent(batchId)}` : ''}`),
   snapshots: () => request<string[]>('/maintenance/snapshots'),
   snapshot: () => request<{ name: string | null }>('/maintenance/snapshot', { method: 'POST' }),
   restore: (name: string) => request<{ songs: SongItem[] }>('/maintenance/restore', { method: 'POST', body: JSON.stringify({ name }) }),
@@ -188,7 +195,7 @@ export const api = {
   health: () => request<HealthResponse>('/health'),
 
   songs: () =>
-    request<{ songs: SongItem[]; total: number; stats: LibraryStats }>('/songs'),
+    request<{ songs: SongItem[]; total: number; stats: LibraryStats; lastPull?: LibraryState['lastPull'] }>('/songs'),
 
   createSong: (body: { title: string; artist: string; album?: string }) =>
     request<SongItem>('/songs', { method: 'POST', body: JSON.stringify(body) }),
@@ -229,7 +236,7 @@ export const api = {
 
   stats: () => request<LibraryStats>('/stats'),
 
-  syncPlan: (body: { platform: 'netease' | 'qq'; scenes?: TargetPlaylist[]; choices?: Record<string, string>; resumeJobId?: string }) =>
+  syncPlan: (body: { platform: 'netease' | 'qq'; scenes?: TargetPlaylist[]; choices?: Record<string, string>; resumeJobId?: string; songIds?: string[]; sortPreset?: 'original' | 'energy' | 'language' | 'arc' }) =>
     request<SyncPlan>('/sync/plan', { method: 'POST', body: JSON.stringify(body) }),
 
   platforms: () => request<PlatformSummary[]>('/platforms'),

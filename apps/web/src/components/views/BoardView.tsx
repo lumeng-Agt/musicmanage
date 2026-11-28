@@ -1,3 +1,4 @@
+import { VirtualTracks } from '@/components/library/VirtualTracks';
 import { useMemo, useState } from 'react';
 import { ListMusic, ShieldCheck, Sparkles } from 'lucide-react';
 import {
@@ -158,7 +159,7 @@ export function BoardView({
 
       {/* 曲目表 */}
       <div className="mt-1 flex min-h-0 flex-1 flex-col">
-        <SceneTabs value={sceneFilter} onChange={onSceneFilterChange} counts={counts} />
+        <SceneTabs value={sceneFilter} onChange={onSceneFilterChange} counts={counts} total={songs.length} />
         <FilterBar
           filters={filters}
           onChange={onFiltersChange}
@@ -167,7 +168,7 @@ export function BoardView({
           onClear={onResetFilters}
         />
 
-        <div className="mx-6 mb-4 min-h-0 flex-1 overflow-y-auto rounded-[10px] border border-line bg-surface/40">
+        <div data-track-scroll className="mx-6 mb-4 min-h-0 flex-1 overflow-y-auto rounded-[10px] border border-line bg-surface/40">
           {filtered.length === 0 ? (
             <EmptyState
               icon={songs.length === 0 ? <ListMusic size={18} strokeWidth={1.8} /> : undefined}
@@ -192,7 +193,7 @@ export function BoardView({
           ) : (
             <div role="table" aria-label="曲目列表">
               <TrackTableHeader />
-              {filtered.map((song) => (
+              <VirtualTracks songs={filtered}>{(song) => (
                 <TrackRow
                   key={song.id}
                   song={song}
@@ -207,7 +208,7 @@ export function BoardView({
                     return group;
                   }}
                 />
-              ))}
+              )}</VirtualTracks>
             </div>
           )}
         </div>

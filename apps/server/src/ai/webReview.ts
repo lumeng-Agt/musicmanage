@@ -14,6 +14,8 @@
  * - 单首失败不影响整体，计入 failed 继续跑下一首。
  */
 import type { ReviewEvidence, Settings, SongItem } from '@musicmanage/shared';
+import { personalizedPrompt } from './personalization.js';
+import { DEFAULT_PREFERENCES } from '@musicmanage/shared';
 import { chat } from './openaiClient.js';
 import { collectEvidence, formatEvidence } from './evidence.js';
 import {
@@ -129,20 +131,14 @@ export class WebReviewJob {
     };
     this.emit({});
 
+    let systemPrompt: string;
+    try { systemPrompt = await personalizedPrompt(REVIEW_SYSTEM_PROMPT); }
+    catch (error) { this.running = false; throw error; }
     const maxAttempts = Math.max(1, settings.sync.maxRetries + 1);
 
     try {
-      for (let index = 0; index < songs.length; index += 1) {
-        if (this.cancelled) {
-          this.emit({
-            state: 'cancelled',
-            currentTitle: null,
-            message: `已取消，完成 ${this.progress.processed}/${songs.length}`,
-            finishedAt: new Date().toISOString(),
-          });
-          return this.getProgress();
-        }
-
+      const processSong = async (index: number) => {
+        if (this.cancelled) return;
         const song = songs[index];
         this.emit({
           currentTitle: song.title,
@@ -167,7 +163,7 @@ export class WebReviewJob {
             if (failures.length) {
               await onFailed?.(song.id, `情报源请求失败，可重试：${failures.join('；')}`, evidence);
               this.emit({ processed: this.progress.processed + 1, failed: this.progress.failed + 1, message: `${song.title}：情报源暂不可用` });
-              continue;
+              return;
             }
             // 仍要落库标记「查过了」，否则下次一键复核会反复选中同一批
             if (markNoSignal) await markNoSignal(song.id, evidence);
@@ -176,7 +172,7 @@ export class WebReviewJob {
               noSignal: this.progress.noSignal + 1,
               message: `(${index + 1}/${songs.length}) ${song.title}：外部情报无有效内容，保持原判`,
             });
-            continue;
+            return;
           }
 
           // ---- 3. 有情报才调 LLM，失败重试 ----
@@ -190,7 +186,7 @@ export class WebReviewJob {
               const content = await this.request(
                 settings.ai,
                 [
-                  { role: 'system', content: REVIEW_SYSTEM_PROMPT },
+                  { role: 'system', content: systemPrompt },
                   {
                     role: 'user',
                     content: buildReviewPrompt([
@@ -263,10 +259,15 @@ export class WebReviewJob {
         if (index < songs.length - 1 && !this.cancelled) {
           await sleep(Math.max(200, settings.sync.throttleMs));
         }
-      }
+      };
+      let cursor = 0;
+      const concurrency = Math.max(1, Math.min(4, Math.floor(settings.preferences?.reviewConcurrency ?? DEFAULT_PREFERENCES.reviewConcurrency)));
+      await Promise.all(Array.from({ length: concurrency }, async () => {
+        while (cursor < songs.length && !this.cancelled) { const index = cursor++; await processSong(index); }
+      }));
 
       this.emit({
-        state: 'done',
+        state: this.cancelled ? 'cancelled' : 'done',
         currentTitle: null,
         message: `完成：复核 ${this.progress.succeeded} 首，无有效情报 ${this.progress.noSignal} 首，失败 ${this.progress.failed} 首`,
         finishedAt: new Date().toISOString(),

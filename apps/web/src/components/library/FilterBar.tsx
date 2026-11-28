@@ -212,10 +212,12 @@ export function SceneTabs({
   value,
   onChange,
   counts,
+  total,
 }: {
   value: TargetPlaylist | null;
   onChange: (value: TargetPlaylist | null) => void;
   counts: Record<TargetPlaylist, number>;
+  total: number;
 }) {
   return (
     <div className="flex items-center gap-1 overflow-x-auto px-6 pb-1">
@@ -229,7 +231,7 @@ export function SceneTabs({
       >
         全部
         <span className="font-mono text-[10px] text-ink-4 tnum">
-          {Object.values(counts).reduce((a, b) => a + b, 0)}
+          {total}
         </span>
       </button>
       {SCENES.map((scene) => (

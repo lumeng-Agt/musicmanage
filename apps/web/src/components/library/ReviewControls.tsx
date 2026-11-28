@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { SCENES, type SongItem, type TargetPlaylist } from '@musicmanage/shared';
 import { Button } from '@/components/ui/Button';
+import { PreviewPlayer } from './PreviewPlayer';
+import { api } from '@/lib/api';
 
 export function playbackUrl(song: SongItem): string | null {
   if (song.platform === 'netease' && song.platformTrackId) return `https://music.163.com/#/song?id=${encodeURIComponent(song.platformTrackId)}`;
@@ -17,6 +19,9 @@ export function ReviewControls({ song, onPatch, onNext, onPrevious, onUndo }: {
   const inFlight = useRef(false);
   const [busy, setBusy] = useState(false);
   const [tags, setTags] = useState((song.personalTags ?? []).join('，'));
+  const [metadataMessage, setMetadataMessage] = useState('');
+  const [acousticId, setAcousticId] = useState(song.acousticId ?? '');
+  useEffect(() => { setAcousticId(song.acousticId ?? ''); setMetadataMessage(''); }, [song.id, song.acousticId]);
   useEffect(() => setTags((song.personalTags ?? []).join('，')), [song.id, song.personalTags]);
   const confirm = async (target?: TargetPlaylist) => {
     if (inFlight.current) return;
@@ -42,6 +47,7 @@ export function ReviewControls({ song, onPatch, onNext, onPrevious, onUndo }: {
   });
   const url = playbackUrl(song);
   return <section className="space-y-2 border-b border-line px-4 py-3 text-xs">
+    <PreviewPlayer key={song.id} id={song.id} />
     <div className="flex flex-wrap items-center gap-2">
       {url ? <a href={url} target="_blank" rel="noreferrer" className="text-midnight underline underline-offset-2">{song.platform === 'qq' ? '去 QQ 音乐试听并核对版本' : '去网易云试听'}</a> : <span className="text-ink-4">无平台播放链接</span>}
       <span className="ml-auto text-ink-3">{song.humanReviewed ? '人工已确认' : '人工未确认'}</span>
@@ -61,6 +67,13 @@ export function ReviewControls({ song, onPatch, onNext, onPrevious, onUndo }: {
       <input className="mt-1 w-full rounded border border-line bg-inset px-2 py-1.5 text-ink" value={tags} onChange={(e) => setTags(e.target.value)} placeholder="通勤，雨天，无人声" />
     </label>
     <Button size="sm" onClick={() => void onPatch(song.id, { personalTags: tags.split(/[,，]/).map((t) => t.trim()).filter(Boolean) })}>保存个人标签</Button>
+    <details><summary className="cursor-pointer text-ink-3">声学证据与个人校准</summary>
+      <label className="mt-2 block">ReccoBeats / Spotify 曲目 ID<input value={acousticId} onChange={(e) => setAcousticId(e.target.value)} className="mt-1 w-full rounded border border-line bg-inset p-1.5" /></label>
+      <Button size="sm" onClick={() => { void (async () => { const saved = await onPatch(song.id, { acousticId }); if (!saved) return; const data = await api.fetchAcoustics(song.id); setMetadataMessage(`BPM ${data?.bpm ?? '未知'} · Energy ${data?.energy ?? '未知'} · Valence ${data?.valence ?? '未知'} · 首版 ${data?.firstReleaseYear ?? '未知'}`); })().catch((e: Error) => setMetadataMessage(e.message)); }}>获取并核对声学字段</Button>
+      <p className="mt-1 text-[10px] text-ink-4">需要对应录音版本的 ID；不匹配时不会应用。联网复核将引用已核对字段。</p>
+      <Button size="sm" disabled={!song.humanReviewed} onClick={() => void api.calibration(song.id).then(() => setMetadataMessage('已选为个人校准样本，下次 AI 解析与联网复核将引用')).catch((e: Error) => setMetadataMessage(e.message))}>选为个人校准样本</Button>
+      <p role="status" className="text-[10px] text-caution">{metadataMessage}</p>
+    </details>
     {song.reviewOutcome && <p className="text-ink-3">联网复核：{{ updated: '已更新听感标签', no_signal: '未找到有效证据', failed: '请求失败，可重试', invalid: '模型结果未通过校验，可重试' }[song.reviewOutcome]}{song.reviewError ? ` · ${song.reviewError}` : ''}</p>}
   </section>;
 }

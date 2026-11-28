@@ -1,4 +1,5 @@
-import type { EnergyLevel, SongItem, TargetPlaylist, VocalDensity } from './types.js';
+import type { EnergyLevel, SongItem, TargetPlaylist, VocalDensity, Settings } from './types.js';
+import { DEFAULT_PREFERENCES } from './maintenance.js';
 
 /**
  * 五张主歌单的静态定义。
@@ -116,16 +117,17 @@ export function mapScene(song: {
   is_experimental?: boolean;
   vocal_density?: VocalDensity;
   energy?: EnergyLevel;
-}): TargetPlaylist {
+}, preferences?: Settings['preferences']): TargetPlaylist {
+  const rules = { ...DEFAULT_PREFERENCES, ...preferences };
   const { is_experimental, vocal_density, energy } = song;
 
   const hasEnergy = typeof energy === 'number';
-  const vocalIsNone = vocal_density === 'none';
+  const vocalIsNone = vocal_density === 'none' || (rules.allowLowVocals && vocal_density === 'low');
   const vocalHasVoice = typeof vocal_density === 'string' && vocal_density !== 'none';
 
   if (is_experimental === true) return 'quirky';
-  if (hasEnergy && energy <= 2 && vocalIsNone) return 'focus';
-  if (hasEnergy && energy >= 4) return 'hype';
+  if (hasEnergy && energy <= rules.focusMaxEnergy && vocalIsNone) return 'focus';
+  if (hasEnergy && energy >= rules.hypeMinEnergy) return 'hype';
   if (hasEnergy && energy <= 2 && vocalHasVoice) return 'midnight';
   return 'daily';
 }

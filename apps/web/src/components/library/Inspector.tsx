@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Check, Globe, RotateCcw, Sparkles, X } from 'lucide-react';
 import {
-  explainMapping,
   mapScene,
   SCENE_BY_ID,
   type SongItem,
+  type Settings,
   type TargetPlaylist,
   type VocalDensity,
   type EnergyLevel,
@@ -28,9 +28,10 @@ export function Inspector({
   onAssign,
   onReview,
   reviewing,
-  onNext, onPrevious, onUndo,
+  onNext, onPrevious, onUndo, preferences,
 }: {
   song: SongItem | null;
+  preferences?: Settings['preferences'];
   onClose: () => void;
   onPatch: (id: string, patch: Partial<SongItem>) => Promise<SongItem | null>;
   onAssign: (ids: string[], target: TargetPlaylist | null) => void;
@@ -61,8 +62,8 @@ export function Inspector({
       is_experimental: draft.experimental,
     };
     if (!draft.energy && !draft.experimental) return null;
-    return explainMapping(candidate);
-  }, [song, draft]);
+    return `规则预览：${mapScene(candidate, preferences)}`;
+  }, [song, draft, preferences]);
 
   const dirty =
     song &&
@@ -89,7 +90,7 @@ export function Inspector({
         energy: draft.energy,
         vocal_density: draft.vocal,
         is_experimental: draft.experimental,
-      });
+      }, preferences);
     }
     await onPatch(song.id, patch);
   };

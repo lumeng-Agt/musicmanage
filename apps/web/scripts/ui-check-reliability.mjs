@@ -167,7 +167,7 @@ try {
   await click('同步到平台');
   await until(() => evaluate(`document.querySelector('dialog')?.innerText.includes('ui-fake-account')`), '绑定账号的同步预览');
   assert.equal(await evaluate(`[...document.querySelectorAll('dialog button')].find((b) => b.textContent.trim() === '执行同步').disabled`), true);
-  await evaluate(`(() => { const el = document.querySelector('dialog select'); el.value = 'fake-target'; el.dispatchEvent(new Event('change',{bubbles:true})); })()`);
+  await evaluate(`(() => { const el = document.querySelector('dialog select[aria-label="目标歌单"]'); el.value = 'fake-target'; el.dispatchEvent(new Event('change',{bubbles:true})); })()`);
   await until(() => evaluate(`document.querySelector('dialog')?.innerText.includes('已存在 1 首已跳过')`), '追加计划重算');
   checked('同步预览绑定账号、选择目标后更新追加数量和重复跳过数');
   await screenshot('sync-plan.png');
@@ -178,6 +178,42 @@ try {
   checked('同步执行必须确认具体计划，SSE 正确显示完成');
   await evaluate(`document.querySelector('dialog button[aria-label="关闭"]').click()`);
   await send('Fetch.disable'); intercept = null;
+
+  // Preview controls use a stubbed media element: no external download or audible playback.
+  intercept = async ({ requestId }) => fulfill(requestId, { url: 'https://audio-ssl.itunes.apple.com/test.m4a', seconds: 30, source: '隔离预览' });
+  await send('Fetch.enable', { patterns: [{ urlPattern: '*://*/api/songs/*/preview' }] });
+  await click('曲库');
+  await until(() => evaluate(`!!document.querySelector('[data-virtual-count] [role="row"]')`), '曲库行');
+  await evaluate(`document.querySelector('[data-virtual-count] [role="row"]').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))`);
+  await click('加载试听（最多 30 秒）');
+  await until(() => evaluate(`!!document.querySelector('audio')`), '内嵌播放器');
+  await evaluate(`(() => { const a=document.querySelector('audio'); window.previewPlays=0; window.previewPauses=0; let paused=true; Object.defineProperty(a,'paused',{get:()=>paused}); a.play=async()=>{paused=false;window.previewPlays++}; a.pause=()=>{paused=true;window.previewPauses++}; document.activeElement.blur(); })()`);
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: ' ', code: 'Space' });
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space' });
+  assert.equal(await evaluate('window.previewPlays'), 1);
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: ' ', code: 'Space' });
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space' });
+  assert.equal(await evaluate('window.previewPauses'), 1);
+  await evaluate(`document.querySelector('aside input').focus()`);
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: ' ', code: 'Space' });
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space' });
+  assert.equal(await evaluate('window.previewPlays'), 1);
+  checked('内嵌试听 Space 播放暂停，编辑输入时不误触');
+  await send('Fetch.disable'); intercept = null;
+
+  await request('/import', 'POST', { format: 'json', content: JSON.stringify(Array.from({length:5000}, (_,i)=>({title:`Virtual ${String(i).padStart(5,'0')}`,artist:'UI fixture'}))) });
+  await send('Page.reload');
+  await until(() => evaluate(`document.body.innerText.includes('主看板') && !document.body.innerText.includes('正在加载本地曲库')`), '大曲库加载');
+  await click('曲库');
+  await until(() => evaluate(`Number(document.querySelector('[data-virtual-count]')?.dataset.virtualCount)>=5000`), '五千首虚拟列表');
+  assert.ok(await evaluate(`document.body.innerText.includes('本次新增 0 首')`));
+  assert.ok(await evaluate(`document.querySelectorAll('[data-virtual-count] [role="row"]').length < 40`));
+  const first = await evaluate(`document.querySelector('[data-virtual-count] [role="row"]').innerText`);
+  await evaluate(`(() => {const c=document.querySelector('[data-track-scroll]'); c.scrollTop=c.scrollHeight; c.dispatchEvent(new Event('scroll'));})()`);
+  await until(() => evaluate(`document.querySelector('[data-virtual-count] [role="row"]').innerText !== ${JSON.stringify(first)}`), '虚拟滚动到末尾');
+  assert.ok(await evaluate(`document.querySelectorAll('[data-virtual-count] [role="row"]').length < 40`));
+  checked('五千首曲库仅渲染视窗行，滚动后正确切换');
+  await screenshot('maintenance-library.png');
 
   const snapshot = (await request('/maintenance/snapshot', 'POST')).name;
   await stop(server);

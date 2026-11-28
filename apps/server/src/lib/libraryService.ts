@@ -4,6 +4,7 @@ import {
   importSongs,
   isMappable,
   mapScene,
+  recordingKey,
   SCENE_BY_ID,
   toSongItem,
   type LibraryState,
@@ -15,7 +16,7 @@ import {
   type TargetPlaylist,
 } from '@musicmanage/shared';
 import type { TagResult } from '../ai/prompt.js';
-import { loadLibrary, saveLibrary, snapshotLibrary, restoreSnapshot, readData, writeData, hasLibraryFile } from '../store/jsonStore.js';
+import { loadLibrary, saveLibrary, snapshotLibrary, restoreSnapshot, readData, writeData, hasLibraryFile, loadSettings } from '../store/jsonStore.js';
 import { randomUUID } from 'node:crypto';
 import { MOCK_PLAYLISTS, MOCK_TRACKS } from '../mock/tracks.js';
 
@@ -192,6 +193,7 @@ export class LibraryService {
       if ('title' in patch && patch.title) next.title = patch.title;
       if ('artist' in patch && patch.artist) next.artist = patch.artist;
       if ('album' in patch) next.album = patch.album;
+      if ('acousticId' in patch) next.acousticId = patch.acousticId?.trim() || undefined;
       if ('energy' in patch) next.energy = patch.energy;
       if ('vocal_density' in patch) next.vocal_density = patch.vocal_density;
       if ('language' in patch) next.language = patch.language;
@@ -227,9 +229,20 @@ export class LibraryService {
       if ('humanReviewed' in patch) next.humanReviewed = patch.humanReviewed === true;
       if ('assignmentLocked' in patch) next.assignmentLocked = patch.assignmentLocked === true;
       if ('personalTags' in patch) next.personalTags = [...new Set((patch.personalTags ?? []).filter((t) => typeof t === 'string').map((t) => t.trim().slice(0, 40)).filter(Boolean))].slice(0, 20);
-      await this.recordUndo([state.songs[index]], [...new Set([...Object.keys(patch), ...(touchedAssignment ? ['analysisSource', 'analyzedAt', 'status', 'humanReviewed', 'assignmentLocked'] : [])])] as Array<keyof SongItem>);
-      const songs = [...state.songs];
-      songs[index] = next;
+      const key = (touchedAssignment || 'humanReviewed' in patch || 'assignmentLocked' in patch) ? recordingKey(current) : null;
+      const affected = state.songs.filter((s) => s.id === id || (key && recordingKey(s) === key));
+      const fields = [...new Set([...Object.keys(patch), ...(touchedAssignment ? ['analysisSource', 'analyzedAt', 'status', 'humanReviewed', 'assignmentLocked'] : [])])] as Array<keyof SongItem>;
+      await this.recordUndo(affected, fields);
+      const songs = state.songs.map((s) => {
+        if (s.id === id) return next;
+        if (!key || recordingKey(s) !== key) return s;
+        const sibling = { ...s };
+        for (const field of fields) {
+          if (field in next) Object.assign(sibling, { [field]: next[field] });
+          else delete sibling[field];
+        }
+        return sibling;
+      });
       await this.commit({ ...state, songs });
       return next;
     });
@@ -281,6 +294,7 @@ export class LibraryService {
     return this.mutate(async () => {
       const state = await this.get();
       await snapshotLibrary('before-remap');
+      const preferences = (await loadSettings()).preferences;
       let remapped = 0;
       let skipped = 0;
       const songs = state.songs.map((song) => {
@@ -289,7 +303,7 @@ export class LibraryService {
           skipped += 1;
           return song;
         }
-        const target = mapScene(song);
+        const target = mapScene(song, preferences);
         if (song.target_playlist === target) return song;
         remapped += 1;
         return { ...song, target_playlist: target };
@@ -329,7 +343,7 @@ export class LibraryService {
       };
       delete next.errorMessage;
       // 未锁定的归类由规则决定；人工锁定优先
-      next.target_playlist = current.assignmentLocked ? current.target_playlist : mapScene(next);
+      next.target_playlist = current.assignmentLocked ? current.target_playlist : mapScene(next, (await loadSettings()).preferences);
 
       const songs = [...state.songs];
       songs[index] = next;
@@ -373,13 +387,14 @@ export class LibraryService {
         analysisSource: 'ai_web',
         analyzedAt: new Date().toISOString(),
         evidence,
+        acoustics: evidence.acoustics ?? current.acoustics,
         webReviewed: true,
         reviewOutcome: 'updated',
         reviewTaskId: payload.taskId,
         reviewError: undefined,
       };
       delete next.errorMessage;
-      next.target_playlist = current.assignmentLocked ? current.target_playlist : mapScene(next);
+      next.target_playlist = current.assignmentLocked ? current.target_playlist : mapScene(next, (await loadSettings()).preferences);
 
       const songs = [...state.songs];
       songs[index] = next;
@@ -469,17 +484,21 @@ export class LibraryService {
     return this.mutate(async () => {
       const state = await this.get();
       await snapshotLibrary('before-pull');
+      const batchId = randomUUID();
+      const addedIds: string[] = [];
       const merged = new Map(state.songs.filter((s) => s.analysisSource !== 'mock').map((s) => [dedupeKey(s), s]));
       for (const incoming of songs) {
         const key = dedupeKey(incoming);
         const previous = merged.get(key);
-        merged.set(key, previous ? { ...incoming, ...previous, title: incoming.title, artist: incoming.artist, album: incoming.album ?? previous.album } : incoming);
+        if (!previous) addedIds.push(incoming.id);
+        merged.set(key, previous ? { ...incoming, ...previous, title: incoming.title, artist: incoming.artist, album: incoming.album ?? previous.album } : { ...incoming, pullBatchId: batchId });
       }
       const mergedPlaylists = new Map(state.sourcePlaylists.filter((p) => !p.id.startsWith('mock-')).map((p) => [`${p.platform}:${p.id}`, p]));
       for (const playlist of playlists) mergedPlaylists.set(`${playlist.platform}:${playlist.id}`, playlist);
       await this.commit({
         ...state,
         songs: [...merged.values()],
+        lastPull: { id: batchId, at: new Date().toISOString(), addedIds, fetched: songs.length },
         sourcePlaylists: [...mergedPlaylists.values()],
         updatedAt: new Date().toISOString(),
     });
@@ -619,6 +638,19 @@ export class LibraryService {
       }) });
     });
   }
+  async linkRecordings(ids: string[], unlink = false): Promise<void> {
+    return this.mutate(async () => {
+      const state = await this.get(); const selected = state.songs.filter((s) => ids.includes(s.id));
+      if (!selected.length || (!unlink && selected.length < 2)) throw new Error('请至少选择两首曲目');
+      await snapshotLibrary('before-link');
+      const group = unlink ? undefined : randomUUID();
+      await this.commit({ ...state, songs: state.songs.map((s) => ids.includes(s.id) ? { ...s, recordingGroup: group, separateRecording: unlink } : s) });
+    });
+  }
+  async saveAcoustics(id: string, acoustics: SongItem['acoustics']): Promise<void> {
+    return this.mutate(async () => { const state = await this.get(); await this.commit({ ...state, songs: state.songs.map((s) => s.id === id ? { ...s, acoustics } : s) }); });
+  }
+
 }
 
 export const library = new LibraryService();

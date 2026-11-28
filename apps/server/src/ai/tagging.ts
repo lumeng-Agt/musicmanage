@@ -10,6 +10,7 @@
  * 归类不在这里发生：写回时只写听感字段，target_playlist 由 libraryService 用 mapScene 计算。
  */
 import type { SongItem, Settings } from '@musicmanage/shared';
+import { personalizedPrompt, analysisKey, cachedTag, cacheTag } from './personalization.js';
 import { chat } from './openaiClient.js';
 import {
   buildUserPrompt,
@@ -117,7 +118,17 @@ export class TaggingJob {
     this.running = true;
     this.cancelled = false;
 
-    const batches = chunkSongs(songs, settings.ai.batchSize);
+    let systemPrompt: string;
+    try { systemPrompt = await personalizedPrompt(SYSTEM_PROMPT); }
+    catch (error) { this.running = false; throw error; }
+    const aliases = new Map<string, SongItem[]>();
+    const representatives: SongItem[] = [];
+    for (const song of songs) {
+      const key = analysisKey(song, settings, systemPrompt);
+      const group = aliases.get(key);
+      if (group) group.push(song); else { aliases.set(key, [song]); representatives.push(song); }
+    }
+    const batches = chunkSongs(representatives, settings.ai.batchSize);
     this.progress = {
       ...emptyProgress(),
       state: 'running',
@@ -142,7 +153,9 @@ export class TaggingJob {
           message: `第 ${index + 1}/${batches.length} 批：${batch.length} 首`,
         });
 
-        const inputs: TagInput[] = batch.map((song) => ({
+        const cached = new Map<string, TagResult>();
+        for (const song of batch) { const tag = await cachedTag(analysisKey(song, settings, systemPrompt)); if (tag) cached.set(song.id, tag); }
+        const inputs: TagInput[] = batch.filter((song) => !cached.has(song.id)).map((song) => ({
           id: song.id,
           title: song.title,
           artist: song.artist,
@@ -159,23 +172,27 @@ export class TaggingJob {
         while (attempt < maxAttempts && applied === 0) {
           attempt += 1;
           try {
-            const content = await chat(
+            const content = inputs.length ? await chat(
               settings.ai,
               [
-                { role: 'system', content: SYSTEM_PROMPT },
+                { role: 'system', content: systemPrompt },
                 { role: 'user', content: buildUserPrompt(inputs) },
               ],
               { timeoutMs: 120_000, maxTokens: 4096 },
-            );
+            ) : '{"results":[]}';
             const { tags } = parseTagResponse(
               content,
               inputs.map((input) => input.id),
             );
 
+            for (const [id, tag] of cached) tags.set(id, tag);
             for (const [id, tag] of tags) {
-              await persist(id, tag);
-              applied += 1;
-              appliedIds.add(id);
+              const representative = batch.find((s) => s.id === id)!;
+              const key = analysisKey(representative, settings, systemPrompt);
+              await cacheTag(key, tag);
+              for (const song of aliases.get(key) ?? [representative]) {
+                await persist(song.id, tag); applied += 1; appliedIds.add(song.id);
+              }
             }
 
             if (applied === 0) {
@@ -189,10 +206,11 @@ export class TaggingJob {
           }
         }
 
-        const failedInBatch = batch.length - applied;
-        for (const song of batch) if (!appliedIds.has(song.id)) await onFailed?.(song.id, lastError || '结果缺失或未通过校验');
+        const expanded = batch.flatMap((song) => aliases.get(analysisKey(song, settings, systemPrompt)) ?? [song]);
+        const failedInBatch = expanded.length - applied;
+        for (const song of expanded) if (!appliedIds.has(song.id)) await onFailed?.(song.id, lastError || '结果缺失或未通过校验');
         this.emit({
-          processed: this.progress.processed + batch.length,
+          processed: this.progress.processed + expanded.length,
           succeeded: this.progress.succeeded + applied,
           failed: this.progress.failed + failedInBatch,
           errors:

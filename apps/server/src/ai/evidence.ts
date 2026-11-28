@@ -14,6 +14,7 @@
  */
 import type { ReviewEvidence, Settings, SongItem } from '@musicmanage/shared';
 import { getNetease } from '../adapters/index.js';
+import { acousticMetadata } from './musicMetadata.js';
 
 /** 评论里常见的无信息内容，采集阶段就丢掉，减少送进模型的噪音 */
 const NOISE_PATTERNS = [
@@ -413,7 +414,13 @@ export async function collectEvidence(
     warnings,
   };
 
+  if (song.acousticId) {
+    try { evidence.acoustics = song.acoustics?.id === song.acousticId && Date.now() - Date.parse(song.acoustics.fetchedAt) < 7 * 86400_000 ? song.acoustics : await acousticMetadata(song); }
+    catch (error) { evidence.warnings.push(`声学数据采集失败：${(error as Error).message}`); }
+  }
+
   const hasSignal =
+    Boolean(evidence.acoustics) ||
     hasMusicSignal(hotComments) ||
     lastfmTags.length > 0 ||
     searchSnippets.length > 0;
@@ -424,6 +431,7 @@ export async function collectEvidence(
 /** 把证据拼成给 LLM 的纯文本块，控制长度避免撑爆上下文 */
 export function formatEvidence(evidence: ReviewEvidence): string {
   const parts: string[] = [];
+  if (evidence.acoustics) parts.push(`【已核对版本的声学数据】${JSON.stringify(evidence.acoustics)}。BPM 可能有倍速/半速差异；energy 为 0–1 量表，需结合个人样本校准到 1–5。首版年份来自 MusicBrainz，仅为发行资料。`);
 
   if (evidence.lyric.available) {
     parts.push(`【歌词】有歌词（约 ${evidence.lyric.lineCount} 行），说明这是一首有正式填词的作品。`);

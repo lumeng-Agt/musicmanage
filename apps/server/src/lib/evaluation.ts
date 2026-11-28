@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
-import { mapScene, isTargetPlaylist, type SongItem, type TargetPlaylist, type Settings } from '@musicmanage/shared';
+import { mapScene, isTargetPlaylist, normalizeIdentity, type SongItem, type TargetPlaylist, type Settings } from '@musicmanage/shared';
 import { library } from './libraryService.js';
 import { readData, writeData } from '../store/jsonStore.js';
 import { journal } from '../jobs/journal.js';
+import { personalizedPrompt } from '../ai/personalization.js';
 import { chat } from '../ai/openaiClient.js';
 import { buildUserPrompt, parseTagResponse, SYSTEM_PROMPT } from '../ai/prompt.js';
 
@@ -76,10 +77,13 @@ export class EvaluationService {
       const existing = resumeId ? runs.find((r) => r.id === resumeId) : undefined;
       if (resumeId && !existing) throw new Error('评测任务不存在');
       mode = existing?.mode ?? mode;
-      if (existing && (existing.model !== settings.ai.model || existing.promptVersion !== createHash('sha256').update(SYSTEM_PROMPT).digest('hex').slice(0, 12))) throw new Error('模型或提示词已变化，请发起新评测以保证可比较');
+
       const dataset = existing?.items ?? (await readData<EvaluationItem[]>('evaluation-set.json', [])).filter((i) => i.expected.length);
       if (!dataset.length) throw new Error('请先为评测曲目选择可接受场景');
       if (mode === 'model' && !settings.ai.apiKey.trim()) throw new Error('请先配置 AI 接口');
+      const systemPrompt = await personalizedPrompt(SYSTEM_PROMPT, dataset.map((i) => i.song.id), dataset.map((i) => normalizeIdentity(`${i.song.title}|${i.song.artist}`)));
+      const promptVersion = createHash('sha256').update(systemPrompt + JSON.stringify(settings.preferences ?? {})).digest('hex').slice(0, 12);
+      if (existing && (existing.model !== settings.ai.model || existing.promptVersion !== promptVersion)) throw new Error('模型、个人样本或规则已变化，请发起新评测');
       const id = resumeId ?? await journal.start('evaluation', dataset.map((i) => i.song));
       if (resumeId) await journal.resume(resumeId);
       const current = new Map((await library.songs()).map((s) => [s.id, s]));
@@ -87,7 +91,7 @@ export class EvaluationService {
       const version = signature(dataset);
       const baseline = [...runs].reverse().find((r) => r.state === 'done' && signature(r.items) === version);
       run = existing ?? { id, createdAt: new Date().toISOString(), mode, model: settings.ai.model,
-        promptVersion: createHash('sha256').update(SYSTEM_PROMPT).digest('hex').slice(0, 12), state: 'running',
+        promptVersion, state: 'running',
         items: dataset.map((i) => ({ ...structuredClone(i), before: baseline?.items.find((b) => b.song.id === i.song.id)?.predicted ?? current.get(i.song.id)?.target_playlist })), requests: 0, tokens: 0, promptTokens: 0, completionTokens: 0,
         latencyMs: 0, ...prices };
       run.datasetVersion ??= version;
@@ -110,7 +114,7 @@ export class EvaluationService {
               if (mode === 'snapshot') item.predicted = current.get(item.song.id)?.target_playlist;
               else {
                 run.requests++;
-                const response = await chat(settings.ai, [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: buildUserPrompt([item.song]) }], {
+                const response = await chat(settings.ai, [{ role: 'system', content: systemPrompt }, { role: 'user', content: buildUserPrompt([item.song]) }], {
                   maxTokens: 2048, timeoutMs: 120_000, onUsage: (usage) => {
                     usageReported = true;
                     run.tokens = run.tokens === null || usage.total_tokens === undefined ? null : run.tokens + usage.total_tokens;
@@ -120,7 +124,7 @@ export class EvaluationService {
                 });
                 const tag = parseTagResponse(response, [item.song.id]).tags.get(item.song.id);
                 if (!tag) throw new Error('结果未通过校验');
-                item.predicted = mapScene(tag);
+                item.predicted = mapScene(tag, settings.preferences);
               }
               item.error = undefined;
               await journal.item(id, item.song.id, item.predicted ? 'done' : 'invalid', item.predicted ? undefined : '曲目尚无分类');

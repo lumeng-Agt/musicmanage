@@ -38,6 +38,7 @@ export type AnalysisSource = 'manual' | 'mock' | 'ai' | 'ai_web' | 'rule';
  * 而不是只看到一个更高置信度的结论。
  */
 export interface ReviewEvidence {
+  acoustics?: SongItem['acoustics'];
   /** 本次采集完成时间 */
   fetchedAt: string;
   /** 网易云热评文本（已过滤掉无意义打卡与个人故事） */
@@ -59,6 +60,12 @@ export interface ReviewEvidence {
 }
 
 export interface SongItem {
+  pullBatchId?: string;
+  acousticId?: string;
+  acoustics?: { source: 'reccobeats'; id: string; fetchedAt: string; bpm?: number; energy?: number; valence?: number; firstReleaseYear?: number };
+  recordingGroup?: string;
+  separateRecording?: boolean;
+  sources?: Array<{ platform: PlatformId; platformTrackId?: string; localId: string }>;
   id: string;
   /** 原平台歌曲 ID，写回平台时必需。无 ID 的曲目同步时会被跳过。 */
   platformTrackId?: string;
@@ -118,6 +125,7 @@ export interface PlatformPlaylist {
 
 /** 后端持久化的整体文档 */
 export interface LibraryState {
+  lastPull?: { id: string; at: string; addedIds: string[]; fetched: number };
   version: number;
   songs: SongItem[];
   sourcePlaylists: PlatformPlaylist[];
@@ -125,6 +133,7 @@ export interface LibraryState {
 }
 
 export interface Settings {
+  preferences?: { allowLowVocals: boolean; focusMaxEnergy: number; hypeMinEnergy: number; reviewConcurrency: number; inputPrice: number; outputPrice: number; secondsPerSong: number };
   /** OpenAI 兼容接口配置，仅存本地服务端 */
   ai: {
     baseUrl: string;
@@ -169,6 +178,7 @@ export interface SyncPlanEntry {
 }
 
 export interface SyncPlan {
+  sortPreset?: 'original' | 'energy' | 'language' | 'arc';
   planId?: string;
   platform?: 'netease' | 'qq';
   accountId?: string;

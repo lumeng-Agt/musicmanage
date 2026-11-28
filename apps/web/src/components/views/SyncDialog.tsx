@@ -12,7 +12,8 @@ import {
   Square,
 } from 'lucide-react';
 import { api, subscribeSse, type SyncProgress } from '@/lib/api';
-import { SCENE_BY_ID, type SyncPlan, type TargetPlaylist } from '@musicmanage/shared';
+import { SCENE_BY_ID, SCENES, sortPlaylist, groupRecordings, exportToText, type SongItem, type SyncPlan, type TargetPlaylist } from '@musicmanage/shared';
+import { downloadFile } from '@/lib/utils';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
@@ -33,6 +34,7 @@ export function SyncDialog({
   onFinished,
   resumeJobId,
   initialPlatform,
+  songs = [], songIds,
 }: {
   open: boolean;
   onClose: () => void;
@@ -40,6 +42,7 @@ export function SyncDialog({
   onFinished: () => void;
   resumeJobId?: string;
   initialPlatform?: Platform;
+  songs?: SongItem[]; songIds?: string[];
 }) {
   const [plan, setPlan] = useState<SyncPlan | null>(null);
   const [loading, setLoading] = useState(false);
@@ -48,6 +51,8 @@ export function SyncDialog({
   const [platform, setPlatform] = useState<Platform>('netease');
   const [progress, setProgress] = useState<SyncProgress | null>(null);
   const [starting, setStarting] = useState(false);
+  const [sortPreset, setSortPreset] = useState<'original' | 'energy' | 'language' | 'arc'>('original');
+  const [copyStatus, setCopyStatus] = useState('');
   const [choices, setChoices] = useState<Record<string, string>>({});
   const [executedPlanId, setExecutedPlanId] = useState<string | null>(null);
   const finishedRef = useRef(onFinished);
@@ -71,7 +76,7 @@ export function SyncDialog({
     setAcknowledged(false);
     void api.syncProgress().catch(() => null).then(async (progressResult) => {
         if (progressResult?.state === 'running') return { planResult: null, progressResult };
-        return { planResult: await api.syncPlan({ platform, choices, resumeJobId }), progressResult: null };
+        return { planResult: await api.syncPlan({ platform, choices, resumeJobId, songIds, sortPreset }), progressResult: null };
       }).then(({planResult, progressResult}) => {
         if (cancelled) return;
         setPlan(planResult);
@@ -86,7 +91,7 @@ export function SyncDialog({
     return () => {
       cancelled = true;
     };
-  }, [open, platform, choices, resumeJobId]);
+  }, [open, platform, choices, resumeJobId, songIds, sortPreset]);
 
   useEffect(() => { if (open) { executionStarted.current = false; setPlatform(initialPlatform ?? usable[0]?.platform ?? 'netease'); setChoices({}); } }, [open, initialPlatform]);
 
@@ -206,6 +211,20 @@ export function SyncDialog({
         </>
       }
     >
+      {!running && <div className="mb-4 space-y-3 text-xs">
+        <label className="flex items-center gap-2">待添加曲目的排序<select aria-label="歌单排序预设" value={sortPreset} onChange={(e) => setSortPreset(e.target.value as typeof sortPreset)} className="rounded border border-line bg-inset p-1.5"><option value="original">保留原顺序</option><option value="energy">能量平滑上升</option><option value="language">语种分组，再按能量</option><option value="arc">热身 → 峰值 → 缓和</option></select></label>
+        <p className="text-ink-4">预设决定新建或追加请求中的歌曲顺序；不会重排目标歌单已有的歌曲，平台实际展示顺序以平台结果为准。</p>
+        <details open={!!error} className="rounded border border-line p-3"><summary className="cursor-pointer font-medium">复制 / 下载歌单文本（无需登录或 CLI）</summary>
+          <p className="my-2 text-ink-3">可粘贴到支持文字导入的音乐客户端；各平台支持情况和限制以客户端为准。此操作不会调用平台写接口。</p>
+          {SCENES.map((scene) => {
+            const rows = sortPlaylist(groupRecordings(songs.filter((s) => s.target_playlist === scene.id && (!songIds || songIds.includes(s.id)))), sortPreset);
+            if (!rows.length) return null;
+            const text = exportToText(rows);
+            return <div key={scene.id} className="my-2 space-y-1"><strong>{scene.zh} · {rows.length} 首</strong><textarea aria-label={`${scene.name}歌单文本`} readOnly value={text} className="h-20 w-full rounded border border-line bg-inset p-2" /><div className="flex gap-2"><Button size="sm" onClick={() => void navigator.clipboard.writeText(text).then(() => setCopyStatus(`已复制${scene.name} ${rows.length}首`)).catch(() => setCopyStatus('剪贴板不可用，请在文本框内全选复制'))}>复制{scene.name}</Button><Button size="sm" onClick={() => downloadFile(`songline-${scene.id}.txt`, text, 'text/plain')}>下载文本</Button></div></div>;
+          })}
+          <p role="status">{copyStatus || (!songs.length ? '曲库尚无可导出的曲目' : '')}</p>
+        </details>
+      </div>}
       {loading ? (
         <div className="space-y-2 py-6">
           <div className="h-3 w-1/3 animate-pulse rounded bg-white/[0.06]" />
@@ -368,7 +387,7 @@ export function SyncDialog({
           <p className="text-xs text-ink-3">账号 ID：{plan.accountId} · 计划有效至 {plan.expiresAt ? new Date(plan.expiresAt).toLocaleTimeString() : '—'}</p>
           {plan.willCreate.map((entry) => <div key={`target-${entry.playlist}`} className="space-y-1 rounded-lg border border-line p-3 text-xs">
             <label className="flex flex-wrap items-center gap-2">{SCENE_BY_ID[entry.playlist].zh} 的目标
-              <select className="max-w-full rounded border border-line bg-inset p-1.5 text-ink" value={entry.platformPlaylistId ?? ''} onChange={(e) => setChoices((prev) => ({ ...prev, [entry.playlist]: e.target.value }))}>
+              <select aria-label="目标歌单" className="max-w-full rounded border border-line bg-inset p-1.5 text-ink" value={entry.platformPlaylistId ?? ''} onChange={(e) => setChoices((prev) => ({ ...prev, [entry.playlist]: e.target.value }))}>
                 <option value="">新建「Songline · {SCENE_BY_ID[entry.playlist].zh}」</option>
                 {entry.candidatePlaylists?.map((p) => <option key={p.id} value={p.id}>追加到 {p.name}（{p.id}）</option>)}
               </select>
