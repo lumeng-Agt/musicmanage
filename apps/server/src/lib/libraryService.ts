@@ -519,6 +519,22 @@ export class LibraryService {
     });
   }
 
+  async recordSync(ids: string[], receipt: NonNullable<SongItem['syncReceipts']>[number]): Promise<void> {
+    return this.mutate(async () => {
+      const state = await this.get(); const wanted = new Set(ids); let changed = false;
+      const songs = state.songs.map((song) => {
+        if (!wanted.has(song.id) || song.platform !== receipt.platform) return song;
+        const old = song.syncReceipts ?? [];
+        const same = (r: typeof receipt) => r.platform === receipt.platform && r.accountId === receipt.accountId && r.scene === receipt.scene;
+        const existing = old.find(same);
+        if (existing && existing.syncedAt >= receipt.syncedAt) return song;
+        changed = true;
+        return { ...song, syncReceipts: [...old.filter((r) => !same(r)), receipt] };
+      });
+      if (changed) await this.commit({ ...state, songs });
+    });
+  }
+
   async setPlaylists(playlists: PlatformPlaylist[]): Promise<void> {
     return this.mutate(async () => {
       const state = await this.get();

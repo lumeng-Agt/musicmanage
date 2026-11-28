@@ -34,6 +34,19 @@ export class SafeSync {
   }
   async recover() {
     const runs = await readData<SyncRun[]>('sync-runs.json', []);
+    const jobs = await journal.list();
+    const songs = runs.length ? await library.songs().catch(() => []) : [];
+    // Backfill older successful writes from per-track audit records, never from plan totals.
+    for (const run of runs) {
+      if (!run.plan.accountId || !run.plan.platform) continue;
+      const completed = new Set(jobs.find((j) => j.id === run.jobId)?.items.filter((i) => i.state === 'done').map((i) => i.id) ?? []);
+      for (const entry of run.plan.willCreate) {
+        const playlistId = run.progress.playlists.find((p) => p.scene === entry.playlist)?.platformPlaylistId;
+        if (!playlistId) continue;
+        const ids = entry.tracks.filter((t) => completed.has(t.id) && songs.some((s) => s.id === t.id && s.platformTrackId === t.platformTrackId && s.platform === run.plan.platform)).map((t) => t.id);
+        if (ids.length) await library.recordSync(ids, { platform: run.plan.platform, accountId: run.plan.accountId, playlistId, scene: entry.playlist, syncedAt: run.progress.finishedAt ?? run.progress.startedAt ?? jobs.find((j) => j.id === run.jobId)!.updatedAt });
+      }
+    }
     const last = runs.at(-1);
     if (last) this.progress = { ...last.progress, state: last.progress.state === 'running' ? 'cancelled' : last.progress.state,
       message: last.progress.state === 'running' ? '服务重启，同步已暂停；从任务中心预览后继续' : last.progress.message };
@@ -180,6 +193,8 @@ export class SafeSync {
             if (done) { pp.addedTracks++; this.progress.trackAdded++; }
             else { pp.failedTracks++; this.progress.trackFailed++; }
           }
+          const confirmed = batch.filter((t) => present.has(t.platformTrackId)).map((t) => t.id);
+          if (confirmed.length) await library.recordSync(confirmed, { platform: adapter.platform, accountId: plan.accountId!, playlistId, scene: entry.playlist, syncedAt: new Date().toISOString() });
           this.emit({ currentBatch: this.progress.currentBatch + 1, message: `${entry.playlistName}：已完成 ${offset + batch.length}/${entry.tracks.length}` });
           await checkpoint();
           if (!this.cancelled) await pause(sync.throttleMs);

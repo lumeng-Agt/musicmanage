@@ -1,6 +1,10 @@
 import type { Settings, SongItem } from './types.js';
 export const DEFAULT_PREFERENCES: NonNullable<Settings['preferences']> = { allowLowVocals: false, focusMaxEnergy: 2, hypeMinEnergy: 4, reviewConcurrency: 1, inputPrice: 0, outputPrice: 0, secondsPerSong: 8 };
 export const normalizeIdentity = (value: string) => value.normalize('NFKC').toLocaleLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
+/** A classification is complete only for the same platform, account and scene. */
+export function isSyncedToScene(song: SongItem, accountId?: string): boolean {
+  return Boolean(song.target_playlist && song.syncReceipts?.some((r) => r.platform === song.platform && r.scene === song.target_playlist && (!accountId || r.accountId === accountId)));
+}
 /** Same title is only a candidate. Album/version/duration must agree before sharing an analysis. */
 export function recordingKey(song: SongItem): string | null {
   if (song.separateRecording) return null;

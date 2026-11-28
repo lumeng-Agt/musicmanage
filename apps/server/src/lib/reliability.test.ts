@@ -51,7 +51,7 @@ class FakeAdapter implements MusicPlatformAdapter {
     if (this.timeoutAfterCreate) { this.timeoutAfterCreate = false; throw new Error('创建响应超时'); }
     return { playlistId: id, name };
   }
-  async addTracksToPlaylist(id: string, ids: string[]) {
+  async addTracksToPlaylist(id: string, ids: string[]): Promise<{ added: string[]; rejected: Array<{ trackId: string; reason: string }> }> {
     this.adds++; for (const track of ids) this.remote.get(id)!.add(track);
     if (this.timeoutAfterAdd) { this.timeoutAfterAdd = false; throw new Error('写入响应超时'); }
     return { added: ids, rejected: [] };
@@ -182,6 +182,26 @@ describe('长期维护与个性化', () => {
       assert.equal((await app.inject({ method: 'POST', url: '/api/calibration', payload: { id: 'a', remove: true } })).statusCode, 200);
       assert.equal((await store.readData<any[]>('calibration.json', [])).length, 0);
     } finally { await app.close(); }
+  });
+  it('同步记录持久保存，按账号与场景区分，失败曲目不归档', async () => {
+    const { isSyncedToScene } = await import('@musicmanage/shared');
+    await library.replaceFromPlatform([song('a'), song('b')], []);
+    const adapter = new FakeAdapter();
+    adapter.addTracksToPlaylist = async (id, ids) => { adapter.remote.get(id)!.add('a'); return { added: ids.filter((i) => i === 'a'), rejected: ids.filter((i) => i !== 'a').map((trackId) => ({ trackId, reason: '拒绝' })) }; };
+    const sync = new SafeSync(); const plan = await sync.prepare(adapter, settings);
+    await sync.run(adapter, plan.planId!);
+    const rows = await new LibraryService().songs();
+    assert.equal(isSyncedToScene(rows[0], 'account-a'), true);
+    assert.equal(isSyncedToScene(rows[0], 'account-b'), false);
+    assert.equal(isSyncedToScene({ ...rows[0], target_playlist: 'daily' }, 'account-a'), false);
+    assert.equal(isSyncedToScene(rows[1], 'account-a'), false);
+    // Simulate a pre-feature library: only the old audit survives.
+    await store.saveLibrary({ ...(await library.get()), songs: rows.map(({ syncReceipts, ...row }) => row) });
+    // The singleton is cleared through restore, as happens across a real restart.
+    const snapshot = await store.snapshotLibrary('legacy-sync'); await library.restore(snapshot!);
+    await new SafeSync().recover();
+    const recovered = await library.songs();
+    assert.equal(isSyncedToScene(recovered[0]), true); assert.equal(isSyncedToScene(recovered[1]), false);
   });
 });
 

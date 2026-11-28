@@ -6,6 +6,8 @@ import {
   EMPTY_FILTERS,
   filterSongs,
   groupRecordings,
+  computeStats,
+  isSyncedToScene,
   type LibraryFilters,
   type SongItem,
   type TargetPlaylist,
@@ -74,13 +76,28 @@ export function App() {
   const [syncRetry, setSyncRetry] = useState<PersistentJob | null>(null);
   const [reviewQueue, setReviewQueue] = useState<string[]>([]);
   const [refreshing, setRefreshing] = useState(false);
+  const [boardSyncScope, setBoardSyncScope] = useState<'pending' | 'all'>('pending');
+  const [librarySyncScope, setLibrarySyncScope] = useState<'pending' | 'synced' | 'all'>('all');
+  const [platformAccounts, setPlatformAccounts] = useState<Record<string, string | undefined>>({});
+  const syncScope = view === 'board' ? boardSyncScope : librarySyncScope;
+  const synced = useCallback((song: SongItem) => isSyncedToScene(song, platformAccounts[song.platform]), [platformAccounts]);
+  const syncedCount = useMemo(() => songs.filter(synced).length, [songs, synced]);
+  const scopeSongs = useMemo(() => songs.filter((s) => syncScope === 'all' || (syncScope === 'synced' ? synced(s) : !synced(s))), [songs, syncScope, synced]);
+  const scopeStats = useMemo(() => computeStats(scopeSongs), [scopeSongs]);
+  useEffect(() => {
+    const visible = new Set(scopeSongs.map((song) => song.id));
+    setSelectedIds((previous) => {
+      const next = new Set([...previous].filter((id) => visible.has(id)));
+      return next.size === previous.size ? previous : next;
+    });
+  }, [scopeSongs]);
 
   const filtered = useMemo(
     () =>
-      filterSongs(groupRecordings(filters.pullBatchId ? songs.filter((s) => s.pullBatchId === filters.pullBatchId) : songs), {
+      filterSongs(groupRecordings(filters.pullBatchId ? scopeSongs.filter((s) => s.pullBatchId === filters.pullBatchId) : scopeSongs), {
         filters: { ...filters, scenes: sceneFilter ? [sceneFilter] : filters.scenes },
       }),
-    [songs, filters, sceneFilter],
+    [scopeSongs, filters, sceneFilter],
   );
 
   const activeSong = useMemo(
@@ -100,13 +117,16 @@ export function App() {
         (['netease', 'qq'] as const).map(async (platform) => {
           try {
             const status = await api.platformStatus(platform);
-            return [platform, status.loggedIn] as const;
+            return [platform, status.loggedIn, status.userId] as const;
           } catch {
-            return [platform, false] as const;
+            return [platform, false, undefined] as const;
           }
         }),
       );
-      if (!cancelled) setPlatformLoggedIn(Object.fromEntries(entries));
+      if (!cancelled) {
+        setPlatformLoggedIn(Object.fromEntries(entries.map(([p, loggedIn]) => [p, loggedIn])));
+        setPlatformAccounts(Object.fromEntries(entries.map(([p, , id]) => [p, id])));
+      }
     };
     void probe();
     const timer = window.setInterval(probe, 30_000);
@@ -269,6 +289,15 @@ export function App() {
           }
         />
 
+        {(view === 'board' || view === 'library') && <div aria-label="同步状态视图" className="flex flex-wrap items-center gap-2 border-b border-line px-6 py-2 text-xs text-ink-3">
+          {(['pending', 'synced', 'all'] as const).map((scope) => <Button key={scope} size="sm" variant={syncScope === scope ? 'surface' : 'ghost'} onClick={() => {
+            if (scope === 'synced') { setView('library'); setLibrarySyncScope('synced'); }
+            else if (view === 'board') setBoardSyncScope(scope);
+            else setLibrarySyncScope(scope);
+            setSelectedIds(new Set()); setActiveId(null); resetFilters();
+          }}>{scope === 'pending' ? `待同步 ${songs.length - syncedCount} 首` : scope === 'synced' ? `已同步 ${syncedCount} 首` : `显示全部 ${songs.length} 首`}</Button>)}
+          <span>{syncScope === 'pending' ? '已同步到当前场景的歌曲已收起，可在「已同步」中查看。' : syncScope === 'synced' ? '根据已保存的同步成功记录展示；平台外部改动不会自动反映。' : '完整曲库，包含待同步与已同步歌曲。'}</span>
+        </div>}
         {(view === 'board' || view === 'library') && <MaintenanceBar songs={songs} lastPull={library.lastPull} filters={{ ...filters, scenes: sceneFilter ? [sceneFilter] : filters.scenes }} onFilters={(next) => { setSceneFilter(null); setFilters(next); }} onAnalyze={(ids) => void runTagging({ songIds: ids })} onReview={(ids) => void runReview(ids)} onSync={(ids) => { setSyncRetry(null); setSyncSongIds(ids); setSyncOpen(true); }} />}
         {/* 数据加载中的轻提示，不遮挡内容 */}
         {state === 'loading' ? (
@@ -282,9 +311,9 @@ export function App() {
           <div className="flex min-w-0 flex-1 flex-col">
             {view === 'board' ? (
               <BoardView
-                songs={songs}
+                songs={scopeSongs}
                 filtered={filtered}
-                stats={stats}
+                stats={scopeStats}
                 filters={filters}
                 sceneFilter={sceneFilter}
                 selectedIds={selectedIds}
@@ -309,7 +338,7 @@ export function App() {
 
             {view === 'library' ? (
               <LibraryView
-                songs={songs}
+                songs={scopeSongs}
                 filtered={filtered}
                 filters={filters}
                 sceneFilter={sceneFilter}

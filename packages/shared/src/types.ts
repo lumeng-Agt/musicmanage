@@ -60,6 +60,7 @@ export interface ReviewEvidence {
 }
 
 export interface SongItem {
+  syncReceipts?: Array<{ platform: 'netease' | 'qq'; accountId: string; playlistId: string; scene: TargetPlaylist; syncedAt: string }>;
   pullBatchId?: string;
   acousticId?: string;
   acoustics?: { source: 'reccobeats'; id: string; fetchedAt: string; bpm?: number; energy?: number; valence?: number; firstReleaseYear?: number };

@@ -72,6 +72,7 @@ export interface PlatformSummary {
 }
 
 export interface PlatformStatus {
+  userId?: string;
   platform: 'netease' | 'qq';
   implemented: boolean;
   loggedIn: boolean;

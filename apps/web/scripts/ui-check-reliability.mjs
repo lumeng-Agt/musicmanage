@@ -234,6 +234,24 @@ try {
   await click('取消选择');
   checked('看板和曲库全选覆盖未渲染行、遵循筛选且可取消，空结果禁用');
 
+  const archiveFixture = await request('/songs');
+  archiveFixture.songs[0] = { ...archiveFixture.songs[0], platform: 'netease', syncReceipts: [{ platform: 'netease', accountId: 'ui-fake-account', playlistId: 'ui-saved-playlist', scene: archiveFixture.songs[0].target_playlist, syncedAt: new Date().toISOString() }] };
+  const archivedTitle = archiveFixture.songs[0].title;
+  intercept = async ({ requestId }) => fulfill(requestId, archiveFixture);
+  await send('Fetch.enable', { patterns: [{ urlPattern: '*://*/api/songs' }] });
+  await send('Page.reload');
+  await until(() => evaluate(`[...document.querySelectorAll('button')].some((b)=>b.textContent.trim()==='全选当前筛选（5019 首）')`), '看板默认隐藏已同步');
+  await click('已同步 1 首');
+  await until(() => evaluate(`document.querySelector('[data-virtual-count]')?.dataset.virtualCount==='1' && document.querySelector('[data-virtual-count]').innerText.includes(${JSON.stringify(archivedTitle)})`), '已同步曲库独立视图');
+  assert.ok(await evaluate(`!!document.querySelector('button[aria-current="page"]') && document.querySelector('button[aria-current="page"]').innerText.includes('曲库')`));
+  await click('显示全部 5020 首');
+  await until(() => evaluate(`document.querySelector('[data-virtual-count]')?.dataset.virtualCount==='5020'`), '完整曲库保留归档曲目');
+  await click('待同步 5019 首');
+  await until(() => evaluate(`document.querySelector('[data-virtual-count]')?.dataset.virtualCount==='5019'`), '待同步视图排除成功项');
+  checked('默认收起已同步歌曲，独立曲库入口查看并可显示全部，原数据保留');
+  await screenshot('synced-views.png');
+  await send('Fetch.disable'); intercept = null;
+
   const snapshot = (await request('/maintenance/snapshot', 'POST')).name;
   await stop(server);
   await writeFile(join(dataDir, 'library.json'), '{broken', 'utf8');
