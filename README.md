@@ -1,253 +1,161 @@
-# 跨平台杂食歌单 AI 整理与自动同步工具
+# Songline
 
-把你散落在网易云音乐 / QQ 音乐里的杂乱歌单，按**听感**重新组织成五张场景歌单，
-再自动同步回去。华语、日语、欧美、纯音乐、电音、小众——混在一起也不怕。
+在本地整理你的音乐收藏：用 AI 补充听感标签，人工确认后，生成适合专注、深夜、日常、高能和奇趣场景的歌单。
 
-**核心主张：AI 只负责「读懂这首歌」，归属由代码决定。** 模型给出能量、人声密度、
-实验性等听感字段，五张歌单的归属由 `mapScene()` 里写死的优先级算出，模型无权干预。
-可解释、可复现、可人工推翻。
+Songline 提供网易云音乐账号接入、QQ 音乐 CLI 桥接，以及文本、CSV、JSON 导入。歌曲标签、复核证据和任务记录保存在本地，同步到平台前可以查看并确认执行计划。
 
----
+[快速开始](#快速开始) · [使用流程](#使用流程) · [平台支持](#平台支持) · [开发](#开发) · [使用文档](docs/RELIABILITY.md)
+
+![Songline 主看板：五张场景歌单、听感筛选与曲目列表](docs/reliability/board.png)
+
+## 功能
+
+- **听感分类**：分析能量、人声密度、节奏感和情绪，按固定规则归入五张场景歌单。
+- **联网复核**：为低置信度曲目补充热评、歌词状态、Last.fm 标签或搜索摘要，保留判断依据。
+- **人工整理**：支持筛选、批量改判、归属锁定、个人标签、快捷键和撤销。人工确认与模型置信度分别记录。
+- **平台同步**：预览新建或追加的目标歌单，跳过已存在的歌曲，分批写入；请求超时后先核对远端结果。
+- **进度与恢复**：记录逐首任务状态，支持继续失败或中断的任务；重要操作前自动保存曲库快照。
+- **分类评测**：建立自己标注的评测集，比较不同模型或复核前后的结果，查看混淆情况、调用用量和费用估算。
 
 ## 快速开始
 
+建议使用 **Node.js 24** 和 **pnpm 11**。当前主要在 Windows 环境验证，无需配置数据库服务。
+
 ```bash
+git clone https://github.com/lumeng-Agt/musicmanage.git
+cd musicmanage
 pnpm install
 pnpm dev
 ```
 
-- 前端：http://localhost:5173
-- 后端：http://127.0.0.1:8787/api/health
+打开 [http://localhost:5173](http://localhost:5173)。前后端会同时启动，后端默认监听 `127.0.0.1:8787`。使用期间请保持启动命令运行；退出时在终端按 `Ctrl+C`。
 
-首次启动会自动灌入 **20 首跨曲风 Mock 数据**，无需账号即可完整体验看板与整理流程。
+首次启动会载入 20 首示例曲目。不配置账号或 AI 接口，也可以体验看板、筛选、人工归类和导入导出。
 
-要真正用起来，只需两步（都在应用内完成）：
+## 使用流程
 
-1. **设置页** 填入任意 OpenAI 兼容接口的 Base URL / API Key / 模型名 → 点「测试连接」
-2. **平台账号页** 点「扫码登录」用网易云 App 扫码
+### 1. 导入音乐
 
-低置信度曲目可以点看板顶部的 **「联网复核 N 首」**：自动采集网易云热评与歌词，
-重新交给 AI 判断，并记录证据以便复查。Last.fm 标签与联网搜索为可选数据源，
-在设置页填写 API Key 后启用；不填也能用，只是少几个信息源。
+在「平台账号」扫码登录网易云音乐，拉取账号歌单；也可以在「导入 / 导出」粘贴 `歌名 - 歌手`，或导入 CSV、JSON 文件。
 
-如果一批曲目复核过仍然是 `low`（查了但确实没查到有效信息），按钮会变成
-**「重查已复核的 N 首」**——补配了 Last.fm 或搜索源之后可以再查一遍。
+平台拉取按歌曲 ID 合并，保留已有标签、人工结果和其它平台的曲目。只含歌名与歌手的导入曲目可以在本地整理，写回平台还需要对应的平台歌曲 ID。
 
-QQ 音乐为可选增强：需自行安装 `qq-music-cli`（GitHub 项目，MIT，未发布到 npm），
-或用 `QQMUSIC_BIN` 指向可执行文件。未安装时该平台显示「CLI 未安装」并禁用，
-不影响网易云单独使用。
+### 2. 配置 AI 并解析
 
-### 数据保护与复核工作流
+在「设置」填写兼容 OpenAI Chat Completions 格式的接口：
 
-侧栏新增 **任务 / 备份 / 评测**：可继续失败或中断的任务、保存 / 恢复曲库快照、建立听感评测集。
-平台拉取现在按 ID 合并，保留已有标签与人工结果；重要操作前自动保存快照。曲库损坏时停止加载并提供恢复入口。
+| 配置项 | 说明 |
+| --- | --- |
+| Base URL | 服务的 API 地址，例如 `https://api.openai.com/v1` |
+| API Key | 该服务的访问密钥 |
+| Model Name | 服务提供的模型标识，需支持 JSON 输出 |
 
-人工确认不再把模型置信度改成 high，而是独立记录确认和归属锁定。详情支持个人标签、跳转试听、
-`1–5` 改判并下一首、`Enter` 确认、`J/K` 前后切换、`Ctrl/Cmd+Z` 撤销。
+先点击「测试连接」，再通过顶栏「AI 解析」处理曲目。默认跳过已完成解析和人工确认的结果。
 
-同步计划绑定平台、账号、曲库版本和目标歌单 ID；按目标平台过滤，核对已存在歌曲，超时后先查询远端结果再重试。
-评测集必须由你试听标注；评估当前结果不调用 AI，模型评测需在界面确认后才调用接口，结果不改写曲库。
+AI 根据曲目元信息和外部文字资料推断标签，当前不分析音频。小众曲目可能保持低置信度，建议结合试听复核。
 
-完整使用说明与边界见 [数据保护、任务恢复与听感评测](docs/RELIABILITY.md)。
+### 3. 复核与调整
 
-### 验证
+通过「人工复核」进入待确认队列。曲目详情支持跳转平台试听、修改听感字段、指定场景和保存个人标签。
+
+| 快捷键 | 操作 |
+| --- | --- |
+| `1` / `2` / `3` / `4` / `5` | 归入专注 / 深夜 / 日常 / 高能 / 奇趣，保存后自动下一首 |
+| `Enter` | 确认当前归属并下一首 |
+| `J` / `K` | 下一首 / 上一首 |
+| `Ctrl+Z` / `Cmd+Z` | 撤销最近一次人工操作 |
+
+也可以点击「联网复核」补充证据。Last.fm 和搜索服务均为可选配置；复核后仍然缺少依据的歌曲会保留低置信度。
+
+人工确认会锁定当前归属，并从待办队列中移除该曲目，但不会把模型的 `low` 强行改成 `high`。
+
+### 4. 确认并同步
+
+点击「同步到平台」，核对目标账号、目标歌单、待写入数量和跳过原因，再勾选确认并执行。
+
+同步支持新建歌单或向明确选定的歌单追加歌曲，不提供删除、清空或覆盖平台歌曲的操作。默认每批 30 首、批间隔 1 秒。账号或曲库变化后需要重新生成计划。
+
+失败或中断的任务可在「任务 / 备份 / 评测」中查看明细，再预览剩余同步。
+
+## 场景分类
+
+AI 输出听感属性，场景归属由前后端共用的 [分类规则](packages/shared/src/scenes.ts) 计算。人工锁定的归属优先保留。
+
+| 场景 | 默认归类依据 |
+| --- | --- |
+| 专注 · `focus` | 能量 1–2，且无人声 |
+| 深夜 · `midnight` | 能量 1–2，且有人声 |
+| 日常 · `daily` | 未命中其它规则的曲目 |
+| 高能 · `hype` | 能量 4–5 |
+| 奇趣 · `quirky` | 标记为实验性，优先于其它规则 |
+
+规则保证相同属性得到一致的归类；标签是否准确，仍取决于模型、可用证据和人工判断。
+
+## 平台支持
+
+| 来源 | 接入方式 | 当前状态 |
+| --- | --- | --- |
+| 网易云音乐 | 扫码登录、歌单拉取、新建与追加 | 主要接入平台；真实账号的写入流程仍需验证 |
+| QQ 音乐 | 外部 `qqmusic` CLI 桥接 | 实验性；尚未完成 CLI 与真实账号流程验证 |
+| 文本 / CSV / JSON | 本地导入 | 无需平台账号，支持导出整理结果 |
+
+QQ 音乐适配器依赖符合命令约定的外部 CLI，可通过 `QQMUSIC_BIN` 指定可执行文件路径。未安装时，该入口不可用，不影响网易云音乐和本地导入。
+
+联网复核默认使用网易云热评与歌词状态。设置页可额外配置 Last.fm API Key，以及 Tavily 或 Serper 搜索服务；搜索在主要来源缺少有效音乐信息时作为补充。
+
+目前支持分别管理并写回各平台的曲目，尚不支持网易云与 QQ 音乐之间的自动歌曲匹配或歌单迁移。
+
+## 数据与隐私
+
+运行数据默认保存在 `apps/server/data/`，包括曲库、分析标签、复核证据、任务记录、设置和平台登录态。该目录已被 Git 忽略。可通过 `MUSICMANAGE_DATA_DIR` 指定其它位置。
+
+- AI 解析会将歌名、歌手、专辑等元信息发送到配置的模型服务；联网复核还会发送采集到的证据。
+- Last.fm 和搜索服务启用后，会接收相应的曲目查询。
+- 平台 Cookie 保存在本地后端，仅用于对应音乐平台的请求；设置接口不会回传已保存的 API Key。
+- 曲库快照位于数据目录下的 `snapshots/`，可在工具页保存与恢复。快照只包含曲库，不包含密钥或登录态。
+
+本地文件不等于外部备份。需要保留分析和人工整理成果时，请定期备份数据目录。
+
+## 开发
+
+项目使用 pnpm workspace，共享歌曲类型、筛选逻辑与分类规则。
+
+```text
+apps/web          React 19 · Vite 6 · Tailwind CSS 4
+apps/server       Fastify · TypeScript · 本地 JSON 存储
+packages/shared   领域类型、分类规则、统计与导入导出
+```
+
+| 命令 | 用途 |
+| --- | --- |
+| `pnpm dev` | 同时启动前后端 |
+| `pnpm dev:web` | 启动前端 |
+| `pnpm dev:server` | 启动后端 |
+| `pnpm typecheck` | 检查所有工作区的类型 |
+| `pnpm test` | 运行测试 |
+| `pnpm build` | 构建前端 |
+| `pnpm verify` | 类型检查、测试、前端构建与隔离 API 冒烟 |
+
+界面回归验证可单独运行：
 
 ```bash
-pnpm verify                                    # 类型 + 单测 + 构建 + 隔离冒烟，一条命令跑完
-
-pnpm test                                      # 125 个测试（领域 26 + 后端 99）
-pnpm typecheck                                 # 三个包全量类型检查
-pnpm --filter @musicmanage/server smoke:isolated  # 15 项 API 冒烟（自动起隔离实例）
-node apps/server/scripts/phase2-check.mjs      # 15 项 AI 打标 / 平台 / 护栏验证
-pnpm --filter @musicmanage/server exec tsx scripts/adapter-check.ts  # 9 项适配器加载
-node apps/web/scripts/ui-check-phases.mjs      # 14 项新功能 UI 交互验证
-node apps/web/scripts/ui-check-review.mjs      # 13 项联网复核 UI 验证
+node apps/web/scripts/ui-check-reliability.mjs
 ```
 
-> **⚠️ 验证脚本会重置曲库。**
->
-> `smoke` / `phase2-check` / `ui-check*` 为了让断言有确定起点，会调用
-> `reset-mock` 把曲库变成 20 首内置 Mock。**打标结果无法从音乐平台恢复**
-> （平台只存曲目，不存听感标签），所以这些脚本内置了保护闸门：
->
-> - 检测到真实曲库 → 直接拒绝执行并打印指引，**什么都不做**
-> - `pnpm verify` 已改为自动起一个**隔离实例**（独立端口 + 临时数据目录），
->   跑完即销毁，永远不碰你的 `apps/server/data`
-> - 手动跑其它脚本时，请同样指向隔离实例（见下）
-> - 确认某个实例的数据可弃时，`MUSICMANAGE_ALLOW_RESET=1` 可放行
+该脚本需要 Chrome，会创建独立浏览器配置、临时数据目录和本地假模型。`pnpm verify` 与该脚本均使用隔离数据，不需要真实平台账号或付费 API Key。更多验证细节见 [使用与恢复文档](docs/RELIABILITY.md#验证)。
 
-`phase2-check.mjs` 与联网复核验证需要一个本地假模型服务：
+当前曲库采用全量加载和渲染，大规模曲库的分页与虚拟列表尚未实现。联网复核逐首调用模型，耗时和费用取决于曲目数量与配置的服务。
 
-```bash
-node apps/server/scripts/ai-stub.mjs   # OpenAI 兼容 stub @ 8799，会故意返回脏数据
-AI_STUB_CLEAN=1 node apps/server/scripts/ai-stub.mjs   # 关闭故障注入，结果可复现
-```
+## 文档与反馈
 
-`ui-check-review.mjs` 会 reset-mock，**必须指向隔离数据目录的实例**：
+- [使用、备份、任务恢复与分类评测](docs/RELIABILITY.md)
+- [开发记录与后续计划](docs/ROADMAP.md)
+- [问题反馈与功能讨论](https://github.com/lumeng-Agt/musicmanage/issues)
 
-```bash
-# 隔离后端（不影响真实曲库）
-MUSICMANAGE_DATA_DIR=/tmp/mm-test PORT=8788 CORS_ORIGINS=http://localhost:5174 pnpm --filter @musicmanage/server exec tsx src/index.ts
-# 隔离前端
-MUSICMANAGE_API_TARGET=http://127.0.0.1:8788 pnpm --filter @musicmanage/web exec vite --port 5174
-API_BASE=http://127.0.0.1:8788/api UI_BASE=http://localhost:5174/ node apps/web/scripts/ui-check-review.mjs
-```
+反馈问题时，请附上复现步骤、操作系统、Node.js 版本和脱敏后的错误信息。涉及平台或模型接口时，注明平台名称、服务与模型标识；请勿附带 API Key、Cookie 或完整数据目录。
 
----
+提交 Pull Request 前请运行 `pnpm verify`。分类规则的变更应附上输入与预期归属；涉及平台写入的变更请使用假适配器覆盖成功、失败和超时后的核对流程。
 
-## 目录结构
+## 许可证
 
-```
-musicmanage/
-├── apps/
-│   ├── server/                     # 本地后端：绕过跨域 / 托管登录态 / 批量任务
-│   │   ├── src/
-│   │   │   ├── index.ts            # Fastify 启动、CORS 白名单、容错 JSON 解析
-│   │   │   ├── routes.ts           # 全部 HTTP 契约（含 AI / 登录 / 同步 / SSE）
-│   │   │   ├── adapters/
-│   │   │   │   ├── types.ts        # MusicPlatformAdapter 接口（无删除方法）
-│   │   │   │   ├── neteaseAdapter.ts# 扫码登录 / 拉取 / 新建 / 分片写入
-│   │   │   │   ├── qqAdapter.ts    # qq-music-cli 子进程桥接
-│   │   │   │   └── index.ts       # 适配器注册与运行时可用性探测
-│   │   │   ├── ai/
-│   │   │   │   ├── openaiClient.ts # OpenAI 兼容客户端
-│   │   │   │   ├── prompt.ts       # 防幻觉提示词 + 逐字段校验（含复核专用）
-│   │   │   │   ├── tagging.ts      # 分批编排 / 重试 / SSE 进度
-│   │   │   │   ├── evidence.ts     # Phase 2.5 多源情报采集 + 噪音过滤
-│   │   │   │   └── webReview.ts    # Phase 2.5 逐首复核编排
-│   │   │   ├── sync/syncRunner.ts  # 同步执行器：分片、节流、重试、可取消
-│   │   │   ├── lib/libraryService.ts# 歌单库服务：去重/改判/Dry Run 计划
-│   │   │   ├── store/jsonStore.ts  # 原子写入 + 串行化排队
-│   │   │   └── mock/tracks.ts      # 20 首 Mock 种子
-│   │   ├── scripts/
-│   │   │   ├── smoke.ts            # API 冒烟测试
-│   │   │   ├── smoke-isolated.mjs  # 隔离实例冒烟（verify 用这个）
-│   │   │   ├── guard-reset.ts      # 数据保护闸门
-│   │   │   ├── ai-stub.mjs         # 本地假模型（故意返回脏数据）
-│   │   │   ├── phase2-check.mjs    # AI / 平台 / 护栏端到端验证
-│   │   │   └── adapter-check.ts    # 适配器加载与降级验证
-│   │   └── data/                   # 运行时数据（已 gitignore）
-│   └── web/                        # React 19 + Vite 6 + Tailwind 4
-│       ├── src/
-│       │   ├── App.tsx             # 应用外壳与视图切换
-│       │   ├── components/
-│       │   │   ├── layout/         # Sidebar / Topbar（含 AI 进度）
-│       │   │   ├── library/        # SceneCard / FilterBar / TrackRow / Inspector
-│       │   │   │                   #  + EvidencePanel（复核证据）
-│       │   │   ├── views/          # Board / Library / Import / Platforms / Settings
-│       │   │   │                   #  + SyncDialog（Dry Run + 实时进度）
-│       │   │   │                   #  + QrLoginDialog（扫码登录）
-│       │   │   │                   #  + WebReviewButton（联网复核）
-│       │   │   └── ui/             # Button / Badge / Modal / Controls / Toaster
-│       │   ├── hooks/useLibrary.ts # 全局状态与乐观更新
-│       │   ├── lib/api.ts          # 类型化 API 客户端 + SSE 订阅
-│       │   └── index.css           # 设计令牌（@theme）
-│       └── scripts/
-│           ├── ui-check.mjs        # Phase 1 UI 交互验证
-│           ├── ui-check-phases.mjs # Phase 2–4 UI 交互验证
-│           └── ui-check-review.mjs # Phase 2.5 联网复核 UI 验证
-└── packages/shared/                # 唯一领域内核，前后端共用
-    └── src/
-        ├── types.ts                # SongItem / Settings / ReviewEvidence
-        ├── scenes.ts               # mapScene 五条写死的优先级
-        ├── importers.ts            # 三种格式导入解析
-        └── stats.ts                # 统计聚合
-```
-
----
-
-## 五张场景歌单
-
-归属完全由 `mapScene()` 决定，**按顺序匹配，先命中先归**：
-
-| 顺序 | 场景 | 条件 |
-|---|---|---|
-| 1 | `quirky` 怪趣 | `is_experimental === true` |
-| 2 | `focus` 专注 | 纯器乐（`vocal_density === 'none'`）且 `energy <= 2` |
-| 3 | `hype` 燃 | `energy >= 4` |
-| 4 | `midnight` 深夜 | `energy <= 2` 且有 vocal |
-| 5 | `daily` 日常 | 其余 |
-
-之所以写死而不是让模型直接归：同一首歌在不同时间问模型，答案会漂移；
-写死的优先级可以解释、可以复现、可以被人推翻后仍然一致。
-
----
-
-## 各阶段实现
-
-**Phase 1 · 骨架与看板**
-
-- pnpm workspace：`packages/shared` 是唯一领域内核，前后端共用类型与规则
-- Fastify 5 本地后端 + React 19 前端，JSON 原子写盘（tmp + rename）
-- 20 首 Mock 覆盖五种语种与五种场景，含 3 首低置信度用于演示复核流程
-- 主看板、五维筛选、行内改判 / 拖拽归类 / 批量归入、三格式导入导出
-- 平台账号页：接入红线声明、能力矩阵、四阶段路线图
-- 设置页：AI 接口配置与连通性测试、打标参数、同步护栏参数
-
-**Phase 2 · AI 批量解析**
-
-- 「AI 解析」一键跑全库，顶栏实时显示 `已处理/总数 · 百分比`
-- 分批 + 指数退避 + 单批失败隔离，SSE 推进度、断线自动重连
-- 逐字段校验：能量必须是 1–5 整数、纯器乐必须 `vocal_density: none`、
-  mood 必须 2–3 个，不合格整条丢弃
-- 默认保护人工改判结果，也可显式选择覆盖
-- 打标后归类仍由 `mapScene` 重算，AI 不决定归属
-
-**Phase 3 · 网易云闭环**
-
-- 扫码登录弹窗：真实二维码 + `待扫 → 已扫 → 成功/过期` 状态机 + 倒计时
-- 拉取账号歌单到本地曲库（按平台 ID 去重）
-- Dry Run → 分片写入 → 实时进度 → 可中止
-- 按平台、账号和场景绑定目标歌单 ID；同名歌单存在时必须明确选择目标
-
-**Phase 4 · QQ 音乐桥接**
-
-- `qq-music-cli` 子进程适配器，退出码翻译成可读原因
-- CLI 未安装时如实显示「CLI 未安装」并禁用，不假装可用
-- 与网易云共用同一套 Dry Run 与执行流程，仅适配器不同
-
-**Phase 2.5 · 低置信度联网复核**
-
-- 看板顶部「联网复核 N 首」，与低置信度筛选栏并列，独立进度条
-- 多源采集：网易云热评（过滤打卡与情绪倾诉）+ 歌词状态、Last.fm 标签（可选）、
-  联网搜索兜底（Tavily / Serper，可选），每源独立超时互不影响
-- 搜索兜底只在「热评里没有音乐实词」时触发——歌词本身不算有效信息
-- 采集不到有效情报时**不调用模型**，保持原判但标记已查过，避免反复重试
-- 复核过的曲目打「已复核」角标，详情面板可展开查看本次抓到的热评与标签
-- 支持单首复核（详情面板内），归类仍由 `mapScene` 计算
-- 「查过仍是 low」的曲目有独立重查入口，不会因为没有新候选就永久卡住
-
-**当前验证入口**：`pnpm verify`（125 个测试、类型检查、构建和 15 项隔离 API 冒烟）。
-`node apps/web/scripts/ui-check-reliability.mjs` 自行启动隔离实例，验证 11 项 UI 操作。
-早期阶段验证脚本保留用于历史回归，其中涉及同步旧契约的脚本不作为当前验收入口。
-
----
-
-## 安全红线
-
-- **绝不删除**：适配器接口层不存在删除方法，只新建 + 加歌
-- **Dry Run 前置**：同步前必须先生成计划并确认，不是提示而是硬闸门
-- **写入限速**：每批 30 首、间隔 1000ms、失败只重试单批
-- **不手写加密**：网易云走 `@neteasecloudmusicapienhanced/api`，
-  QQ 走 `qq-music-cli` 子进程，本项目没有一行签名/加密实现
-- **登录态仅本地**：Cookie 只落盘到 `apps/server/data/`，不上传任何外部服务
-- **密钥不回传**：`GET /api/settings` 结构性剥离所有 Key，只返回是否已配置
-
----
-
-## 已知限制
-
-- 曲库上万首需要分页或虚拟列表（当前全量渲染）
-- 拖拽改判只支持拖到场景卡，不支持行间排序
-- 默认跳过已完成解析；主动要求重跑仍会调用模型，尚无按提示词版本共享的结果缓存
-- 联网复核逐首调用模型，低置信度很多时耗时较长
-- Last.fm / 搜索源需要用户自己的 Key 才能端到端验证
-- 新任务已持久化；旧版仅存在内存中的任务历史无法完整重建
-- 曲库快照仅在本机保留，仍需另做外部备份
-
----
-
-## 文档
-
-- [数据保护、任务恢复与听感评测](docs/RELIABILITY.md)
-- [路线图与实现状态](docs/ROADMAP.md) —— 每个阶段怎么做的、踩过哪些坑
+仓库目前尚未指定开源许可证。
