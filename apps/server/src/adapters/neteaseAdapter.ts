@@ -270,6 +270,7 @@ export class NeteaseAdapter implements MusicPlatformAdapter {
 
     return list.map((item) => ({
       id: String(item.id),
+        canAppend: item.creator?.userId != null && String(item.creator.userId) === uid,
       name: item.name ?? '',
       platform: 'netease' as const,
       trackCount: item.trackCount ?? 0,

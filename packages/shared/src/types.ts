@@ -115,6 +115,7 @@ export interface SongItem {
 
 /** 平台歌单（拉取到的原始歌单） */
 export interface PlatformPlaylist {
+  canAppend?: boolean;
   id: string;
   name: string;
   platform: Exclude<PlatformId, 'manual'>;
@@ -172,13 +173,16 @@ export interface SyncPlanEntry {
   platformPlaylistId?: string;
   existingTracks?: number;
   action?: 'create' | 'append';
-  candidatePlaylists?: Array<{ id: string; name: string }>;
+  candidatePlaylists?: Array<{ id: string; name: string; trackCount?: number; canAppend?: boolean }>;
   requiresTargetSelection?: boolean;
   /** 待写入曲目 */
   tracks: Array<{ id: string; title: string; artist: string; platformTrackId: string }>;
 }
 
 export interface SyncPlan {
+  directTargetPlaylistId?: string;
+  /** Keep target controls even when all tracks were deduplicated. */
+  targets?: SyncPlanEntry[];
   sortPreset?: 'original' | 'energy' | 'language' | 'arc';
   planId?: string;
   platform?: 'netease' | 'qq';
@@ -199,7 +203,7 @@ export interface ImportResult {
   invalidLines: string[];
 }
 
-export type ViewId = 'board' | 'library' | 'import' | 'platforms' | 'settings' | 'tools';
+export type ViewId = 'board' | 'library' | 'playlists' | 'import' | 'platforms' | 'settings' | 'tools';
 
 export interface HealthResponse {
   ok: boolean;

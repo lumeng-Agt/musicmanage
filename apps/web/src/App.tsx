@@ -12,6 +12,7 @@ import {
   type SongItem,
   type TargetPlaylist,
   type ViewId,
+  type PlatformPlaylist,
 } from '@musicmanage/shared';
 import { useLibrary } from '@/hooks/useLibrary';
 import { api } from '@/lib/api';
@@ -27,11 +28,13 @@ import { SettingsView } from '@/components/views/SettingsView';
 import { SyncDialog } from '@/components/views/SyncDialog';
 import { Inspector } from '@/components/library/Inspector';
 import { ToolsView } from '@/components/views/ToolsView';
+import { AccountPlaylistsView } from '@/components/views/AccountPlaylistsView';
 import type { PersistentJob } from '@/lib/api';
 
 const VIEW_META: Record<ViewId, { title: string; subtitle: string }> = {
-  board: { title: '主看板', subtitle: '按听感能量与场景自动归入 5 张主歌单' },
+  board: { title: '场景分析', subtitle: '以能量、人声与情绪辅助判断歌曲，不改变账号原有歌单结构' },
   library: { title: '曲库', subtitle: '全量浏览、批量改判与导出' },
+  playlists: { title: '我的歌单', subtitle: '还原账号原有歌单名称、成员与顺序，向已有歌单追加歌曲' },
   import: { title: '导入 / 导出', subtitle: '文本、CSV、JSON 兜底通道' },
   platforms: { title: '平台账号', subtitle: '网易云扫码登录与 QQ 音乐 CLI 桥接' },
   settings: { title: '设置', subtitle: 'AI 接口、打标参数与同步护栏' },
@@ -66,7 +69,7 @@ export function App() {
     dismissToast,
   } = library;
 
-  const [view, setView] = useState<ViewId>('board');
+  const [view, setView] = useState<ViewId>('playlists');
   const [filters, setFilters] = useState<LibraryFilters>(EMPTY_FILTERS);
   const [sceneFilter, setSceneFilter] = useState<TargetPlaylist | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -74,6 +77,8 @@ export function App() {
   const [syncSongIds, setSyncSongIds] = useState<string[]>();
   const [syncOpen, setSyncOpen] = useState(false);
   const [syncRetry, setSyncRetry] = useState<PersistentJob | null>(null);
+  const [directTarget, setDirectTarget] = useState<PlatformPlaylist>();
+  const [playlistRefreshVersion, setPlaylistRefreshVersion] = useState(0);
   const [reviewQueue, setReviewQueue] = useState<string[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const [boardSyncScope, setBoardSyncScope] = useState<'pending' | 'all'>('pending');
@@ -219,7 +224,7 @@ export function App() {
   }, [selectedIds, activeId, syncOpen]);
 
   // 详情面板只在看板/曲库视图显示
-  const showInspector = view === 'board' || view === 'library';
+  const showInspector = view === 'board' || view === 'library' || view === 'playlists';
 
   if (state === 'offline') {
     return (
@@ -265,6 +270,7 @@ export function App() {
 
       <main className="flex min-w-0 flex-1 flex-col">
         <Topbar
+          showSceneActions={view !== 'playlists'}
           title={VIEW_META[view].title}
           subtitle={VIEW_META[view].subtitle}
           onSync={() => { setSyncSongIds(undefined); setSyncRetry(null); setSyncOpen(true); }}
@@ -358,6 +364,7 @@ export function App() {
             ) : null}
 
             {view === 'import' ? <ImportView onImport={runImport} busy={busy === 'import'} /> : null}
+            {view === 'playlists' ? <AccountPlaylistsView refreshVersion={playlistRefreshVersion} songs={songs} onChanged={() => void refresh()} onOpen={openSong} onAssign={assign} onAdd={(target, ids) => { setDirectTarget(target); setSyncRetry(null); setSyncSongIds(ids); setSyncOpen(true); }} /> : null}
             {view === 'tools' ? <ToolsView onChanged={() => void refresh()} onResumeSync={(job) => { setSyncRetry(job); setSyncOpen(true); }} /> : null}
             {view === 'platforms' ? (
               <PlatformsView onLibraryChanged={() => void refresh()} />
@@ -393,7 +400,7 @@ export function App() {
 
       <SyncDialog
         open={syncOpen}
-        onClose={() => setSyncOpen(false)}
+        onClose={() => { setSyncOpen(false); setDirectTarget(undefined); }}
         platforms={(platforms ?? []).map((p) => ({
           platform: p.platform,
           displayName: p.displayName,
@@ -401,9 +408,10 @@ export function App() {
           // 登录态由平台页实际探测；SyncDialog 内部会再校验一次
           loggedIn: platformLoggedIn[p.platform] ?? false,
         }))}
-        onFinished={() => void refresh()}
+        onFinished={() => { void refresh(); if (directTarget) setPlaylistRefreshVersion((v) => v + 1); }}
         resumeJobId={syncRetry?.id}
-        initialPlatform={syncRetry?.platform}
+        initialPlatform={directTarget?.platform ?? syncRetry?.platform}
+        targetPlaylistId={directTarget?.id}
         songs={songs}
         songIds={syncSongIds}
       />

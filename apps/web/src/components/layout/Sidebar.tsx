@@ -13,8 +13,9 @@ import { cn } from '@/lib/utils';
 import { SectionLabel } from '@/components/ui/Badge';
 
 const NAV: Array<{ id: ViewId; label: string; icon: typeof Layers; phase?: number }> = [
-  { id: 'board', label: '主看板', icon: Layers },
+  { id: 'playlists', label: '我的歌单', icon: ListMusic },
   { id: 'library', label: '曲库', icon: ListMusic },
+  { id: 'board', label: '场景分析', icon: Layers },
   { id: 'import', label: '导入 / 导出', icon: Upload },
   { id: 'platforms', label: '平台账号', icon: AudioLines },
   { id: 'settings', label: '设置', icon: Settings2 },

@@ -38,7 +38,7 @@ export class SafeSync {
     const songs = runs.length ? await library.songs().catch(() => []) : [];
     // Backfill older successful writes from per-track audit records, never from plan totals.
     for (const run of runs) {
-      if (!run.plan.accountId || !run.plan.platform) continue;
+      if (!run.plan.accountId || !run.plan.platform || run.plan.directTargetPlaylistId) continue;
       const completed = new Set(jobs.find((j) => j.id === run.jobId)?.items.filter((i) => i.state === 'done').map((i) => i.id) ?? []);
       for (const entry of run.plan.willCreate) {
         const playlistId = run.progress.playlists.find((p) => p.scene === entry.playlist)?.platformPlaylistId;
@@ -52,14 +52,27 @@ export class SafeSync {
       message: last.progress.state === 'running' ? '服务重启，同步已暂停；从任务中心预览后继续' : last.progress.message };
   }
   async prepare(adapter: MusicPlatformAdapter, settings: Settings, options: {
-    scenes?: TargetPlaylist[]; choices?: Record<string, string>; resumeJobId?: string; songIds?: string[]; sortPreset?: 'original' | 'energy' | 'language' | 'arc';
+    scenes?: TargetPlaylist[]; choices?: Record<string, string>; resumeJobId?: string; songIds?: string[]; sortPreset?: 'original' | 'energy' | 'language' | 'arc'; targetPlaylistId?: string;
   } = {}): Promise<SyncPlan> {
     if (this.running) throw new Error('同步运行中，请先停止');
     const login = await adapter.checkLoginStatus();
     if (!login.loggedIn || !login.userId) throw new Error('请先登录；同步需要可识别的账号 ID');
     const remote = await adapter.getUserPlaylists(); // 读不到就停止，不能默认全部新建
+    const runs = await readData<SyncRun[]>('sync-runs.json', []);
+    const resumeTarget = options.resumeJobId && runs.find((r) => r.jobId === options.resumeJobId);
+    if (resumeTarget && resumeTarget.plan.directTargetPlaylistId) options = { ...options, targetPlaylistId: resumeTarget.plan.directTargetPlaylistId, songIds: resumeTarget.plan.willCreate.flatMap((e) => e.tracks.map((t) => t.id)) };
     const bindings = await readData<Bindings>('sync-bindings.json', {});
     const plan = await library.buildPlan(options.scenes, adapter.platform);
+    if (options.targetPlaylistId) {
+      const target = remote.find((p) => p.id === options.targetPlaylistId);
+      if (!target || target.canAppend === false) throw new Error('请选择当前账号可追加的已有歌单');
+      if (!options.songIds?.length) throw new Error('请先选择要加入歌单的歌曲');
+      const selected = (await library.songs()).filter((s) => options.songIds!.includes(s.id));
+      const valid = selected.filter((s) => s.platform === adapter.platform && s.platformTrackId);
+      plan.directTargetPlaylistId = target.id;
+      plan.willCreate = [{ playlist: 'daily', playlistName: target.name, tracks: valid.map((s) => ({ id: s.id, title: s.title, artist: s.artist, platformTrackId: s.platformTrackId! })) }];
+      plan.skipped = selected.filter((s) => !valid.includes(s)).map((s) => ({ id: s.id, title: s.title, artist: s.artist, reason: '缺少所选平台的歌曲 ID' }));
+    }
     if (options.sortPreset && !['original', 'energy', 'language', 'arc'].includes(options.sortPreset)) throw new Error('未知排序预设');
     plan.sortPreset = options.sortPreset ?? 'original';
     const metadata = new Map((await library.songs()).map((s) => [s.id, s]));
@@ -71,7 +84,6 @@ export class SafeSync {
     }
     Object.assign(plan, { platform: adapter.platform, accountId: login.userId,
       planId: randomUUID(), libraryRevision: fingerprint(await library.get()), expiresAt: new Date(Date.now() + 15 * 60_000).toISOString() });
-    const runs = await readData<SyncRun[]>('sync-runs.json', []);
     // 对中断的新建请求做结果核对，避免网络超时后又建一张。
     for (const run of runs.filter((r) => r.plan.platform === plan.platform && r.plan.accountId === plan.accountId && r.creatingScene)) {
       const entry = run.plan.willCreate.find((e) => e.playlist === run.creatingScene);
@@ -88,10 +100,12 @@ export class SafeSync {
     }
     for (const entry of plan.willCreate) {
       entry.playlistName = `Songline · ${entry.playlistName}`;
-      const chosen = options.choices?.[entry.playlist] ?? bindings[key(plan, entry.playlist)];
-      entry.candidatePlaylists = remote.map((p) => ({ id: p.id, name: p.name }));
+      const selection = plan.directTargetPlaylistId ?? options.choices?.[entry.playlist] ?? bindings[key(plan, entry.playlist)];
+      const chosen = selection === '__create__' ? undefined : selection;
+      entry.candidatePlaylists = remote.map((p) => ({ id: p.id, name: p.name, trackCount: p.trackCount, canAppend: p.canAppend }));
       if (chosen) {
         if (!remote.some((p) => p.id === chosen)) throw new Error('绑定的目标歌单不存在，请重新选择');
+        if (remote.find((p) => p.id === chosen)?.canAppend === false) throw new Error('所选歌单不可追加，请选择自己创建的歌单');
         entry.platformPlaylistId = chosen; entry.action = 'append';
         entry.playlistName = remote.find((p) => p.id === chosen)!.name;
         const ids = await remoteIds(adapter, chosen);
@@ -104,6 +118,7 @@ export class SafeSync {
         entry.requiresTargetSelection = remote.some((p) => p.name === entry.playlistName);
       }
     }
+    plan.targets = structuredClone(plan.willCreate);
     plan.willCreate = plan.willCreate.filter((e) => e.tracks.length > 0);
     if (new Set(plan.willCreate.map((e) => e.platformPlaylistId).filter(Boolean)).size !== plan.willCreate.filter((e) => e.platformPlaylistId).length) throw new Error('不同场景请选择不同目标歌单');
     plan.totalTracks = plan.willCreate.reduce((n, e) => n + e.tracks.length, 0);
@@ -158,11 +173,11 @@ export class SafeSync {
           run.creatingScene = entry.playlist; await checkpoint();
           playlistId = (await adapter.createPlaylist(entry.playlistName)).playlistId;
           // 保存 ID 后才进行任何加歌；崩溃时由 beforeIds + 名称核对新建结果。
-          bindings[key(plan, entry.playlist)] = playlistId;
+          if (!plan.directTargetPlaylistId) bindings[key(plan, entry.playlist)] = playlistId;
           await writeData('sync-bindings.json', bindings);
           run.creatingScene = undefined; await checkpoint();
         } else {
-          bindings[key(plan, entry.playlist)] = playlistId;
+          if (!plan.directTargetPlaylistId) bindings[key(plan, entry.playlist)] = playlistId;
           await writeData('sync-bindings.json', bindings);
         }
         this.progress.playlists.push({ scene: entry.playlist, playlistName: entry.playlistName, platformPlaylistId: playlistId,
@@ -194,7 +209,7 @@ export class SafeSync {
             else { pp.failedTracks++; this.progress.trackFailed++; }
           }
           const confirmed = batch.filter((t) => present.has(t.platformTrackId)).map((t) => t.id);
-          if (confirmed.length) await library.recordSync(confirmed, { platform: adapter.platform, accountId: plan.accountId!, playlistId, scene: entry.playlist, syncedAt: new Date().toISOString() });
+          if (confirmed.length && !plan.directTargetPlaylistId) await library.recordSync(confirmed, { platform: adapter.platform, accountId: plan.accountId!, playlistId, scene: entry.playlist, syncedAt: new Date().toISOString() });
           this.emit({ currentBatch: this.progress.currentBatch + 1, message: `${entry.playlistName}：已完成 ${offset + batch.length}/${entry.tracks.length}` });
           await checkpoint();
           if (!this.cancelled) await pause(sync.throttleMs);

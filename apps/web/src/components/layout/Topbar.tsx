@@ -11,6 +11,7 @@ export function Topbar({
   tagging,
   refreshing,
   right,
+  showSceneActions = true,
 }: {
   title: string;
   subtitle: string;
@@ -20,6 +21,7 @@ export function Topbar({
   tagging: TaggingProgress | null;
   refreshing?: boolean;
   right?: React.ReactNode;
+  showSceneActions?: boolean;
 }) {
   const running = tagging?.state === 'running';
   const percent =
@@ -55,7 +57,7 @@ export function Topbar({
               </div>
             </div>
           </div>
-        ) : (
+        ) : showSceneActions ? (
           <Button
             size="sm"
             variant="ghost"
@@ -65,12 +67,12 @@ export function Topbar({
           >
             AI 解析
           </Button>
-        )}
+        ) : null}
 
         <IconButton label="刷新数据" onClick={onRefresh} disabled={refreshing}>
           <RefreshCw size={14.5} strokeWidth={1.9} className={refreshing ? 'animate-spin' : ''} />
         </IconButton>
-        <span className="mx-1 h-4 w-px bg-line" />
+        {showSceneActions && <><span className="mx-1 h-4 w-px bg-line" />
         <Button
           size="sm"
           variant="surface"
@@ -78,7 +80,7 @@ export function Topbar({
           onClick={onSync}
         >
           同步到平台
-        </Button>
+        </Button></>}
       </div>
     </header>
   );

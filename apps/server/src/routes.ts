@@ -30,6 +30,7 @@ import { safeSync as syncRunner } from './sync/safeSync.js';
 import { journal } from './jobs/journal.js';
 import { evaluation } from './lib/evaluation.js';
 import { registerMaintenanceRoutes } from './maintenanceRoutes.js';
+import { registerPlaylistRoutes } from './playlistRoutes.js';
 
 async function launchAnalysis(kind: 'ai' | 'review', songs: SongItem[], settings: Settings, resumeId?: string, overwriteManual = false) {
   if (taggingJob.isRunning || webReviewJob.isRunning || syncRunner.isRunning) throw new Error('已有任务运行中');
@@ -61,6 +62,7 @@ const ok = <T>(data: T) => ({ ok: true as const, data });
 
 export async function registerRoutes(app: FastifyInstance) {
   await registerMaintenanceRoutes(app);
+  await registerPlaylistRoutes(app);
   app.addHook('preHandler', async (request, reply) => {
     const path = request.url.split('?')[0];
     if (request.method === 'POST' && ['/api/maintenance/reset-mock', '/api/maintenance/clear', '/api/maintenance/restore'].includes(path)
@@ -227,7 +229,7 @@ export async function registerRoutes(app: FastifyInstance) {
   );
 
   // ---------------- 同步计划（Dry Run） ----------------
-  app.post<{ Body: { platform?: 'netease' | 'qq'; scenes?: TargetPlaylist[]; choices?: Record<string, string>; resumeJobId?: string; songIds?: string[]; sortPreset?: 'original' | 'energy' | 'language' | 'arc' } }>('/api/sync/plan', async (request) => {
+  app.post<{ Body: { platform?: 'netease' | 'qq'; scenes?: TargetPlaylist[]; choices?: Record<string, string>; resumeJobId?: string; songIds?: string[]; sortPreset?: 'original' | 'energy' | 'language' | 'arc'; targetPlaylistId?: string } }>('/api/sync/plan', async (request) => {
     const body = request.body ?? {};
     const scenes = (body.scenes ?? []).filter(isTargetPlaylist);
     return ok(await syncRunner.prepare(getAdapter(body.platform ?? 'netease'), await loadSettings(), { ...body, scenes }));

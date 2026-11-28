@@ -23,6 +23,7 @@ beforeEach(async () => {
   await store.saveLibrary(store.emptyLibrary());
   await library.clear();
   for (const name of ['jobs.json', 'sync-plans.json', 'sync-runs.json', 'evaluation-set.json', 'evaluation-runs.json', 'calibration.json']) await store.writeData(name, []);
+  await store.writeData('playlist-library.json', {});
   await store.writeData('analysis-cache.json', {});
   await store.saveSettings(store.DEFAULT_SETTINGS);
   await store.writeData('sync-bindings.json', {});
@@ -272,6 +273,55 @@ describe('曲库保护与人工复核', () => {
 });
 
 describe('持久任务和同步边界', () => {
+  it('按原歌单还原名称、成员和顺序，重复成员保留，失败刷新不覆盖快照', async () => {
+    const { registerPlaylistRoutes } = await import('../playlistRoutes.js');
+    const adapter = new FakeAdapter();
+    adapter.playlists = [{ id: 'old-one', name: '原有通勤歌单', platform: 'netease', trackCount: 2, canAppend: true }, { id: 'old-two', name: '原有钢琴歌单', platform: 'netease', trackCount: 1, canAppend: false }];
+    adapter.remote.set('old-one', new Set(['b', 'a'])); adapter.remote.set('old-two', new Set(['a']));
+    await library.replaceFromPlatform([song('a', { personalTags: ['保留标签'], target_playlist: 'quirky' })], []);
+    const app = Fastify(); await registerPlaylistRoutes(app, () => adapter);
+    try {
+      assert.equal((await app.inject({ method: 'POST', url: '/api/platforms/netease/playlist-library/restore' })).statusCode, 200);
+      const catalog = (await app.inject('/api/platforms/netease/playlist-library')).json().data;
+      assert.deepEqual(catalog.playlists.map((p: any) => p.name), ['原有通勤歌单', '原有钢琴歌单']);
+      const first = (await app.inject('/api/platforms/netease/playlist-library/old-one')).json().data.songs;
+      assert.deepEqual(first.map((s: SongItem) => s.id), ['b','a']); assert.equal(first[1].target_playlist, 'quirky');
+      assert.deepEqual(first[1].personalTags, ['保留标签']);
+      assert.equal((await app.inject('/api/platforms/netease/playlist-library/old-two')).json().data.songs[0].id, 'a');
+      adapter.account = 'other-account'; assert.equal((await app.inject('/api/platforms/netease/playlist-library')).json().data, null); adapter.account = 'account-a';
+      const before = await store.readData('playlist-library.json', {});
+      adapter.getPlaylistTracks = async () => { throw new Error('读取失败'); };
+      assert.equal((await app.inject({ method: 'POST', url: '/api/platforms/netease/playlist-library/restore' })).statusCode, 500);
+      assert.deepEqual(await store.readData('playlist-library.json', {}), before);
+      assert.equal(adapter.creates, 0); assert.equal(adapter.adds, 0);
+    } finally { await app.close(); }
+  });
+  it('任意曲目可加入原歌单，去重且不改分类或场景绑定，拒绝不可写目标', async () => {
+    await library.replaceFromPlatform([song('a', { target_playlist: undefined }), song('b', { target_playlist: 'quirky' })], []);
+    const adapter = new FakeAdapter(); await adapter.createPlaylist('我原来的歌单'); adapter.remote.get('playlist-1')!.add('a');
+    const sync = new SafeSync(); const plan = await sync.prepare(adapter, settings, { targetPlaylistId: 'playlist-1', songIds: ['a','b'] });
+    assert.equal(plan.directTargetPlaylistId, 'playlist-1'); assert.equal(plan.totalTracks, 1); assert.equal(plan.willCreate[0].playlistName, '我原来的歌单');
+    await sync.run(adapter, plan.planId!); assert.equal(adapter.creates, 1);
+    assert.deepEqual([...adapter.remote.get('playlist-1')!], ['a','b']);
+    assert.equal((await library.songs())[0].target_playlist, undefined); assert.equal((await library.songs())[1].target_playlist, 'quirky');
+    assert.deepEqual(await store.readData('sync-bindings.json', {}), {});
+    const repeated = await sync.prepare(adapter, settings, { targetPlaylistId: 'playlist-1', songIds: ['a','b'] });
+    assert.equal(repeated.totalTracks, 0); assert.equal(repeated.targets?.length, 1);
+    adapter.playlists[0].canAppend = false;
+    await assert.rejects(() => sync.prepare(adapter, settings, { targetPlaylistId: 'playlist-1', songIds: ['b'] }), /可追加/);
+    adapter.playlists[0].canAppend = true;
+    await library.addSongs([song('c')]);
+    const add = adapter.addTracksToPlaylist.bind(adapter);
+    adapter.addTracksToPlaylist = async (_id, ids) => ({ added: [], rejected: ids.map((trackId) => ({ trackId, reason: '暂时拒绝' })) });
+    const failed = await sync.prepare(adapter, settings, { targetPlaylistId: 'playlist-1', songIds: ['c'] });
+    await sync.run(adapter, failed.planId!);
+    const old = (await journal.list()).find((j) => j.planId === failed.planId)!;
+    adapter.addTracksToPlaylist = add;
+    const resumed = await sync.prepare(adapter, settings, { resumeJobId: old.id });
+    assert.equal(resumed.directTargetPlaylistId, 'playlist-1');
+    await sync.run(adapter, resumed.planId!);
+    assert.ok(adapter.remote.get('playlist-1')!.has('c')); assert.equal(adapter.creates, 1);
+  });
   it('HTTP 解析任务保留部分成功，恢复时只发送失败曲目；真实曲库禁止 reset', async (t) => {
     await library.replaceFromPlatform([song('a', { status: 'pending' }), song('b', { status: 'pending' })], []);
     await store.saveSettings({ ...settings, ai: { ...settings.ai, baseUrl: 'http://local-fake/v1', apiKey: 'test-only', model: 'fake' }, sync: { ...settings.sync, maxRetries: 0 } });

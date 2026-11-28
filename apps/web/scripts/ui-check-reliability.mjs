@@ -83,12 +83,19 @@ try {
     await until(() => evaluate(`[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === ${JSON.stringify(text)})?.disabled === false`), `按钮可用：${text}`);
     return evaluate(`(() => { const b = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === ${JSON.stringify(text)}); b.click(); })()`);
   };
+  const reload = async () => {
+    const origin = await evaluate('performance.timeOrigin');
+    await send('Page.reload');
+    await until(() => evaluate(`performance.timeOrigin !== ${origin} && document.readyState === 'complete'`), '页面重载完成');
+  };
   const screenshot = async (name) => { const { data } = await send('Page.captureScreenshot', { format: 'png' }); await writeFile(join(output, name), Buffer.from(data, 'base64')); };
   await send('Page.enable'); await send('Runtime.enable');
   await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
   await send('Page.navigate', { url: `http://127.0.0.1:${webPort}` });
-  await until(() => evaluate(`document.body.innerText.includes('主看板') && !document.body.innerText.includes('正在加载本地曲库')`), '主看板');
-  checked('隔离曲库可加载');
+  await until(() => evaluate(`document.body.innerText.includes('场景分析') && !document.body.innerText.includes('正在加载本地曲库')`), '场景分析');
+  assert.equal(await evaluate(`document.querySelector('header h1').textContent`), '我的歌单');
+  await click('场景分析');
+  checked('默认进入我的歌单，场景分析作为独立辅助页面');
   const rows = (await request('/songs')).songs;
   const lows = rows.filter((s) => s.confidence === 'low');
   await evaluate(`(() => { const b = [...document.querySelectorAll('button')].find((b) => b.textContent.includes('人工复核')); b.click(); })()`);
@@ -162,8 +169,9 @@ try {
     await send('Fetch.continueRequest', { requestId });
   };
   await send('Fetch.enable', { patterns: [{ urlPattern: '*://*/api/platforms/netease/status' }, { urlPattern: '*://*/api/sync/*' }] });
-  await send('Page.reload');
-  await until(() => evaluate(`document.body.innerText.includes('主看板') && !document.body.innerText.includes('正在加载本地曲库')`), '同步 UI 准备');
+  await reload();
+  await until(() => evaluate(`document.body.innerText.includes('场景分析') && !document.body.innerText.includes('正在加载本地曲库')`), '同步 UI 准备');
+  await click('场景分析');
   await click('同步到平台');
   await until(() => evaluate(`document.querySelector('dialog')?.innerText.includes('ui-fake-account')`), '绑定账号的同步预览');
   assert.equal(await evaluate(`[...document.querySelectorAll('dialog button')].find((b) => b.textContent.trim() === '执行同步').disabled`), true);
@@ -202,8 +210,8 @@ try {
   await send('Fetch.disable'); intercept = null;
 
   await request('/import', 'POST', { format: 'json', content: JSON.stringify(Array.from({length:5000}, (_,i)=>({title:`Virtual ${String(i).padStart(5,'0')}`,artist:'UI fixture'}))) });
-  await send('Page.reload');
-  await until(() => evaluate(`document.body.innerText.includes('主看板') && !document.body.innerText.includes('正在加载本地曲库')`), '大曲库加载');
+  await reload();
+  await until(() => evaluate(`document.body.innerText.includes('场景分析') && !document.body.innerText.includes('正在加载本地曲库')`), '大曲库加载');
   await click('曲库');
   await until(() => evaluate(`Number(document.querySelector('[data-virtual-count]')?.dataset.virtualCount)>=5000`), '五千首虚拟列表');
   assert.ok(await evaluate(`document.body.innerText.includes('本次新增 0 首')`));
@@ -227,19 +235,57 @@ try {
   await evaluate(`(() => { const el=${search}; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,'no-matching-fixture'); el.dispatchEvent(new Event('input',{bubbles:true})); })()`);
   await until(() => evaluate(`[...document.querySelectorAll('button')].find((b)=>b.textContent.trim()==='全选当前筛选（0 首）')?.disabled === true`), '空结果禁止全选');
   await evaluate(`(() => { const el=${search}; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,''); el.dispatchEvent(new Event('input',{bubbles:true})); })()`);
-  await click('主看板');
+  await click('场景分析');
   await click('全选当前筛选（5020 首）');
-  await until(() => evaluate(`document.querySelector('[aria-label="已选曲目数量"]')?.textContent === '已选 5020 首'`), '主看板全选');
+  await until(() => evaluate(`document.querySelector('[aria-label="已选曲目数量"]')?.textContent === '已选 5020 首'`), '场景分析全选');
   await screenshot('select-all.png');
   await click('取消选择');
   checked('看板和曲库全选覆盖未渲染行、遵循筛选且可取消，空结果禁用');
+
+  const originalFixture = await request('/songs');
+  originalFixture.songs = originalFixture.songs.map((s, i) => i < 3 ? { ...s, platform: 'netease', platformTrackId: `original-fixture-${i}` } : s);
+  const originals = [{ id: 'original-a', name: '通勤收藏', platform: 'netease', trackCount: 1, canAppend: true }, { id: 'original-b', name: '钢琴与电影', platform: 'netease', trackCount: 2, canAppend: false }];
+  let directPreviews = 0;
+  intercept = async ({ requestId, request: req }) => {
+    const path = new URL(req.url).pathname;
+    if (path === '/api/songs') return fulfill(requestId, originalFixture);
+    if (path === '/api/sync/plan') {
+      const body = JSON.parse(req.postData); assert.equal(body.targetPlaylistId, 'original-a'); assert.equal(body.songIds.length, 2); directPreviews++;
+      const tracks = originalFixture.songs.filter((s) => body.songIds.includes(s.id));
+      const entry = { playlist: 'daily', playlistName: '通勤收藏', platformPlaylistId: 'original-a', action: 'append', tracks, existingTracks: 0, candidatePlaylists: originals };
+      return fulfill(requestId, { directTargetPlaylistId: 'original-a', planId: 'direct-original-plan', platform: 'netease', accountId: 'ui-original-account', totalTracks: 2, willCreate: [entry], targets: [entry], skipped: [], guardrails: ['只追加到已选原歌单'] });
+    }
+    if (path.endsWith('/playlist-library')) return fulfill(requestId, { platform: 'netease', accountId: 'ui-original-account', fetchedAt: new Date().toISOString(), playlists: originals });
+    const second = path.endsWith('/original-b');
+    return fulfill(requestId, { playlist: originals[second ? 1 : 0], songs: second ? originalFixture.songs.slice(0, 2) : originalFixture.songs.slice(0, 1), fetchedAt: new Date().toISOString() });
+  };
+  await send('Fetch.enable', { patterns: [{ urlPattern: '*://*/api/songs' }, { urlPattern: '*://*/api/platforms/netease/playlist-library*' }, { urlPattern: '*://*/api/sync/plan' }] });
+  await reload();
+  await until(() => evaluate(`document.querySelector('header h1')?.textContent==='我的歌单' && document.querySelector('[aria-label="原歌单歌曲"] [data-virtual-count]')?.dataset.virtualCount==='1'`), '默认还原原有歌单');
+  await screenshot('my-playlists.png');
+  await evaluate(`document.querySelector('[aria-label="账号原有歌单"] button:nth-child(2)').click()`);
+  await until(() => evaluate(`document.querySelector('[aria-label="原歌单歌曲"] [data-virtual-count]')?.dataset.virtualCount==='2'`), '同曲保留多歌单归属');
+  assert.equal(await evaluate(`[...document.querySelectorAll('button')].find((b)=>b.textContent.trim()==='加入歌曲到此歌单').disabled`), true);
+  await evaluate(`document.querySelector('[aria-label="账号原有歌单"] button:first-child').click()`);
+  await until(() => evaluate(`document.querySelector('[aria-label="原歌单歌曲"] [data-virtual-count]')?.dataset.virtualCount==='1'`), '返回自建原歌单');
+  await click('加入歌曲到此歌单');
+  await click('全选匹配 2 首');
+  await click('预览加入已有歌单');
+  await until(() => evaluate(`document.querySelector('dialog')?.innerText.includes('ui-original-account')`), '选歌后预览追加到原歌单');
+  assert.ok(directPreviews >= 1);
+  assert.equal(await evaluate(`document.querySelector('dialog select[aria-label="目标歌单"]').value`), 'original-a');
+  await screenshot('add-to-existing.png');
+  await evaluate(`document.querySelector('dialog button[aria-label="关闭"]').click()`);
+  await send('Fetch.disable'); intercept = null;
+  checked('我的歌单保留原名称、多重成员关系与顺序，自建歌单支持选歌后预览追加');
 
   const archiveFixture = await request('/songs');
   archiveFixture.songs[0] = { ...archiveFixture.songs[0], platform: 'netease', syncReceipts: [{ platform: 'netease', accountId: 'ui-fake-account', playlistId: 'ui-saved-playlist', scene: archiveFixture.songs[0].target_playlist, syncedAt: new Date().toISOString() }] };
   const archivedTitle = archiveFixture.songs[0].title;
   intercept = async ({ requestId }) => fulfill(requestId, archiveFixture);
   await send('Fetch.enable', { patterns: [{ urlPattern: '*://*/api/songs' }] });
-  await send('Page.reload');
+  await reload();
+  await click('场景分析');
   await until(() => evaluate(`[...document.querySelectorAll('button')].some((b)=>b.textContent.trim()==='全选当前筛选（5019 首）')`), '看板默认隐藏已同步');
   await click('已同步 1 首');
   await until(() => evaluate(`document.querySelector('[data-virtual-count]')?.dataset.virtualCount==='1' && document.querySelector('[data-virtual-count]').innerText.includes(${JSON.stringify(archivedTitle)})`), '已同步曲库独立视图');
@@ -257,13 +303,13 @@ try {
   await writeFile(join(dataDir, 'library.json'), '{broken', 'utf8');
   server = start(process.execPath, ['--import', 'tsx', 'src/index.ts'], join(root, 'apps/server'), serverEnv);
   await until(async () => (await fetch(`${base}/health`)).ok, '损坏曲库启动');
-  await send('Page.reload');
+  await reload();
   await until(() => evaluate(`document.body.innerText.includes('曲库或配置文件损坏') && document.body.innerText.includes('曲库快照与恢复')`), '损坏文件恢复入口');
   assert.equal(await readFile(join(dataDir, 'library.json'), 'utf8'), '{broken');
   await screenshot('recovery.png');
   await evaluate(`(() => { const el = document.querySelector('select[aria-label="选择曲库快照"]'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(el,${JSON.stringify(snapshot)}); el.dispatchEvent(new Event('change',{bubbles:true})); })()`);
   await click('恢复所选快照');
-  await until(() => evaluate(`document.body.innerText.includes('主看板') && !document.body.innerText.includes('本地服务未连接')`), '恢复曲库');
+  await until(() => evaluate(`document.body.innerText.includes('场景分析') && !document.body.innerText.includes('本地服务未连接')`), '恢复曲库');
   checked('损坏曲库保留原文件，界面可恢复快照并重连');
   assert.deepEqual(errors, []); checked('无浏览器运行时异常与横向溢出');
   console.log(`\n${checks} 项 UI 验证通过；全程使用临时数据和本地假模型。`);

@@ -35,6 +35,7 @@ export function SyncDialog({
   resumeJobId,
   initialPlatform,
   songs = [], songIds,
+  targetPlaylistId,
 }: {
   open: boolean;
   onClose: () => void;
@@ -43,6 +44,7 @@ export function SyncDialog({
   resumeJobId?: string;
   initialPlatform?: Platform;
   songs?: SongItem[]; songIds?: string[];
+  targetPlaylistId?: string;
 }) {
   const [plan, setPlan] = useState<SyncPlan | null>(null);
   const [loading, setLoading] = useState(false);
@@ -76,7 +78,7 @@ export function SyncDialog({
     setAcknowledged(false);
     void api.syncProgress().catch(() => null).then(async (progressResult) => {
         if (progressResult?.state === 'running') return { planResult: null, progressResult };
-        return { planResult: await api.syncPlan({ platform, choices, resumeJobId, songIds, sortPreset }), progressResult: null };
+        return { planResult: await api.syncPlan({ platform, choices, resumeJobId, songIds, sortPreset, targetPlaylistId }), progressResult: null };
       }).then(({planResult, progressResult}) => {
         if (cancelled) return;
         setPlan(planResult);
@@ -91,7 +93,7 @@ export function SyncDialog({
     return () => {
       cancelled = true;
     };
-  }, [open, platform, choices, resumeJobId, songIds, sortPreset]);
+  }, [open, platform, choices, resumeJobId, songIds, sortPreset, targetPlaylistId]);
 
   useEffect(() => { if (open) { executionStarted.current = false; setPlatform(initialPlatform ?? usable[0]?.platform ?? 'netease'); setChoices({}); } }, [open, initialPlatform]);
 
@@ -273,7 +275,7 @@ export function SyncDialog({
                     className="flex size-7 shrink-0 items-center justify-center rounded-[6px] text-[12px]"
                     style={{ background: scene.accentSoft, color: scene.accent }}
                   >
-                    {scene.glyph}
+                    {targetPlaylistId ? <ListPlus size={12} /> : scene.glyph}
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5 text-[12.5px] text-ink">
@@ -360,7 +362,7 @@ export function SyncDialog({
         /* ---------------- 计划态（Dry Run） ---------------- */
         <div className="space-y-4">
           {/* 平台选择 */}
-          {usable.length > 0 ? (
+          {usable.length > 0 && !targetPlaylistId ? (
             <div className="flex items-center gap-2">
               <SectionLabel>目标平台</SectionLabel>
               <div className="flex gap-1">
@@ -385,11 +387,13 @@ export function SyncDialog({
 
           {progress?.state === 'failed' || progress?.state === 'cancelled' ? <p role="alert" className="text-xs text-caution">{progress.message}。请在任务中心预览剩余同步；本次计划不可重复执行。</p> : null}
           <p className="text-xs text-ink-3">账号 ID：{plan.accountId} · 计划有效至 {plan.expiresAt ? new Date(plan.expiresAt).toLocaleTimeString() : '—'}</p>
-          {plan.willCreate.map((entry) => <div key={`target-${entry.playlist}`} className="space-y-1 rounded-lg border border-line p-3 text-xs">
-            <label className="flex flex-wrap items-center gap-2">{SCENE_BY_ID[entry.playlist].zh} 的目标
-              <select aria-label="目标歌单" className="max-w-full rounded border border-line bg-inset p-1.5 text-ink" value={entry.platformPlaylistId ?? ''} onChange={(e) => setChoices((prev) => ({ ...prev, [entry.playlist]: e.target.value }))}>
-                <option value="">新建「Songline · {SCENE_BY_ID[entry.playlist].zh}」</option>
-                {entry.candidatePlaylists?.map((p) => <option key={p.id} value={p.id}>追加到 {p.name}（{p.id}）</option>)}
+          <SectionLabel>{targetPlaylistId ? '加入账号已有歌单' : '按场景选择已有歌单'}</SectionLabel>
+          <p className="text-xs text-ink-3">{targetPlaylistId ? '只向这张歌单追加选中的歌曲，不改变原有歌单名称、成员顺序或歌曲场景标签。' : '可以直接追加到你创建的歌单。选择后重新核对重复歌曲；成功执行后会记住目标。无需新建另一套歌单。'}</p>
+          {(plan.targets ?? plan.willCreate).map((entry) => <div key={`target-${entry.playlist}`} className="space-y-1 rounded-lg border border-line p-3 text-xs">
+            <label className="flex flex-wrap items-center gap-2">{targetPlaylistId ? '加入目标' : `${SCENE_BY_ID[entry.playlist].zh} 的目标`}
+              <select aria-label="目标歌单" disabled={!!targetPlaylistId} className="max-w-full rounded border border-line bg-inset p-1.5 text-ink" value={entry.platformPlaylistId ?? '__create__'} onChange={(e) => setChoices((prev) => ({ ...prev, [entry.playlist]: e.target.value }))}>
+                <option value="__create__">新建「Songline · {SCENE_BY_ID[entry.playlist].zh}」</option>
+                {entry.candidatePlaylists?.map((p) => <option key={p.id} value={p.id} disabled={p.canAppend === false}>追加到 {p.name}{p.trackCount === undefined ? '' : ` · ${p.trackCount} 首`}{p.canAppend === false ? '（非本人创建，不可追加）' : ''}（{p.id}）</option>)}
               </select>
             </label>
             <p className={entry.requiresTargetSelection ? 'text-caution' : 'text-ink-3'}>{entry.requiresTargetSelection ? '发现同名歌单，请明确选择目标后再同步。' : entry.action === 'append' ? `将追加 ${entry.tracks.length} 首；已存在 ${entry.existingTracks ?? 0} 首已跳过` : `将新建歌单并添加 ${entry.tracks.length} 首`}</p>
@@ -423,7 +427,7 @@ export function SyncDialog({
 
           {/* 将新建的歌单 */}
           <div>
-            <SectionLabel>将新建并写入的歌单</SectionLabel>
+            <SectionLabel>本次目标歌单</SectionLabel>
             <div className="mt-2 space-y-1.5">
               {plan.willCreate.length === 0 ? (
                 <p className="rounded-[8px] border border-line px-3 py-3 text-[12px] text-ink-4">
@@ -441,14 +445,14 @@ export function SyncDialog({
                         className="flex size-7 shrink-0 items-center justify-center rounded-[6px] text-[12px]"
                         style={{ background: scene.accentSoft, color: scene.accent }}
                       >
-                        {scene.glyph}
+                        {targetPlaylistId ? <ListPlus size={12} /> : scene.glyph}
                       </span>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5 text-[12.5px] text-ink">
                           <ListPlus size={11} className="text-ink-4" />
                           <span className="font-medium">{entry.playlistName}</span>
-                          <ArrowRight size={10} className="text-ink-4" />
-                          <span className="font-mono text-[11px] text-ink-3">{entry.playlist}</span>
+                          {!targetPlaylistId && <><ArrowRight size={10} className="text-ink-4" />
+                          <span className="font-mono text-[11px] text-ink-3">{entry.playlist}</span></>}
                         </div>
                         <div className="mt-0.5 truncate text-[11px] text-ink-4">
                           {entry.tracks.slice(0, 3).map((t) => `${t.title} · ${t.artist}`).join('　')}

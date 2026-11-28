@@ -7,6 +7,7 @@ import type {
   SyncPlan,
   TargetPlaylist,
   LibraryState,
+  PlatformPlaylist,
 } from '@musicmanage/shared';
 
 const BASE = '/api';
@@ -41,8 +42,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     throw new ApiError(response.status, payload?.message ?? `请求失败 (${response.status})`);
   }
-  return (payload?.data ?? payload) as T;
+  return (payload && Object.hasOwn(payload, 'data') ? payload.data : payload) as T;
 }
+
+export interface PlaylistCatalog { platform: 'netease' | 'qq'; accountId: string; fetchedAt: string; playlists: PlatformPlaylist[] }
 
 /** 归类可被清空，所以 target_playlist 必须允许显式 null（交回规则判定） */
 export type SongPatch = Omit<Partial<SongItem>, 'target_playlist'> & {
@@ -237,7 +240,11 @@ export const api = {
 
   stats: () => request<LibraryStats>('/stats'),
 
-  syncPlan: (body: { platform: 'netease' | 'qq'; scenes?: TargetPlaylist[]; choices?: Record<string, string>; resumeJobId?: string; songIds?: string[]; sortPreset?: 'original' | 'energy' | 'language' | 'arc' }) =>
+  playlistCatalog: (platform: 'netease' | 'qq') => request<PlaylistCatalog | null>(`/platforms/${platform}/playlist-library`),
+  restorePlaylists: (platform: 'netease' | 'qq') => request<PlaylistCatalog>(`/platforms/${platform}/playlist-library/restore`, { method: 'POST' }),
+  playlistSongs: (platform: 'netease' | 'qq', id: string) => request<{ playlist: PlatformPlaylist; songs: SongItem[]; fetchedAt: string }>(`/platforms/${platform}/playlist-library/${encodeURIComponent(id)}`),
+  refreshPlaylist: (platform: 'netease' | 'qq', id: string) => request<{ playlist: PlatformPlaylist; songs: SongItem[]; fetchedAt: string }>(`/platforms/${platform}/playlist-library/${encodeURIComponent(id)}/refresh`, { method: 'POST' }),
+  syncPlan: (body: { platform: 'netease' | 'qq'; scenes?: TargetPlaylist[]; choices?: Record<string, string>; resumeJobId?: string; songIds?: string[]; sortPreset?: 'original' | 'energy' | 'language' | 'arc'; targetPlaylistId?: string }) =>
     request<SyncPlan>('/sync/plan', { method: 'POST', body: JSON.stringify(body) }),
 
   platforms: () => request<PlatformSummary[]>('/platforms'),
